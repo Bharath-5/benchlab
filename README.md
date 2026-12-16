@@ -34,6 +34,10 @@ Results are written to `results/<timestamp>/<hostname>/`:
 - `sshd` running, and a user with sudo (onboarding sets up NOPASSWD).
 - `display: x11`: the benchmark user must be auto-logged-in to a desktop on `:0`.
 - `display: drm`: headless. The user needs to be in the `video` and `render` groups, with no compositor on the active VT.
+  DRM also needs a *connected* display output. On a headless box, either plug in an HDMI dummy plug
+  or force the connector on from the kernel command line. On a Raspberry Pi, append
+  `video=HDMI-A-1:1280x720@60D` to `/boot/firmware/cmdline.txt`, then reboot.
+  You can check it with `cat /sys/class/drm/card*-HDMI*/status`, which should print `connected`.
 
 ## Adding a benchmark
 Subclass `benchlab.benchmarks.base.Benchmark` and give it `name` and `suite`, plus `init`, `install`, `is_installed`, `run_command`, `parse` and `uninstall`. Then add it to `CATALOGUE` in `benchlab/benchmarks/__init__.py`, and put a sample log and a parse test in `tests/unit`.
