@@ -17,9 +17,9 @@ CONTROLLER_KEY = PROJECT_ROOT / "inventory" / "controller_key"
 class Host:
     hostname: str
     ip: str
-    os: str = "linux"          # linux | windows
+    os: str = "linux"          # linux | windows | local (fake worker for tests)
     user: str = ""
-    display: str = "x11"       # x11 | drm  (linux only)
+    display: str = "x11"       # linux: x11 | drm;  windows: desktop | console
     port: int = 22
     extra: dict = field(default_factory=dict)
 

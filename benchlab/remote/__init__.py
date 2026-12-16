@@ -15,6 +15,6 @@ def get_worker(host: Host) -> Worker:
         from benchlab.remote.local import LocalWorker  # dry runs / framework self-tests
         return LocalWorker(host)
     if host.os == "windows":
-        raise NotImplementedError(f"{host.hostname}: Windows workers arrive in phase 2 "
-                                  f"(see README 'Windows plan')")
+        from benchlab.remote.windows import WindowsWorker
+        return WindowsWorker(host)
     raise ValueError(f"{host.hostname}: unknown os {host.os!r} (expected linux, windows or local)")

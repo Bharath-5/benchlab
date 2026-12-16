@@ -5,7 +5,7 @@ directly, so supporting a new OS means writing one subclass:
 
     LinuxWorker   remote/linux.py   bash over SSH (fabric)
     LocalWorker   remote/local.py   runs on the controller itself (dry runs, tests)
-    WindowsWorker (phase 2)         PowerShell over OpenSSH
+    WindowsWorker remote/windows.py PowerShell over OpenSSH
 
 A subclass implements the abstract methods below. Reboot handling, directory download and
 command logging are shared and implemented here once.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import tarfile
+import tempfile
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -74,6 +75,13 @@ class Worker(ABC):
     @abstractmethod
     def get(self, remote: str, local: Path | str) -> None:
         """Download one file (creates local parent dirs)."""
+
+    def write_text(self, remote: str, text: str) -> None:
+        """Create/overwrite a small text file on the worker."""
+        with tempfile.TemporaryDirectory() as d:
+            local = Path(d) / "upload.txt"
+            local.write_text(text)
+            self.put(local, remote)
 
     @abstractmethod
     def exists(self, remote_path: str) -> bool: ...

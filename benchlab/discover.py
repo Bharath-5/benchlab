@@ -88,9 +88,13 @@ def onboard(found: Found) -> Host | None:
                      default=found.os_guess if found.os_guess != "unknown" else "linux")
     user = Prompt.ask("  Username")
     password = Prompt.ask("  Password (used once, not stored)", password=True)
-    display = "x11"
     if os_ == "linux":
-        display = Prompt.ask("  Display mode", choices=["x11", "drm"], default="x11")
+        display = Prompt.ask("  Display mode (x11 = desktop, drm = headless)",
+                             choices=["x11", "drm"], default="x11")
+    else:
+        display = Prompt.ask("  Run benchmarks in (desktop = logged-in session, needs autologon; "
+                             "console = SSH session, no GUI)", choices=["desktop", "console"],
+                             default="desktop")
     host = Host(hostname=short_name(found.hostname), ip=found.ip, os=os_, user=user, display=display)
     sudoers = os_ == "linux" and Confirm.ask(
         "  Install passwordless-sudo drop-in for this user (needed for reboot/package install)?",

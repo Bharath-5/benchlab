@@ -15,16 +15,15 @@ benchmarks:
     options:
       scenes: [shading]
 
-  - name: glmark2-texture
-    suite: glmark2
-    options:
-      scenes: [texture, bump]
+# Windows: WinSAT is built into Windows 10/11 (needs display: desktop on the host).
+  - name: winsat
+    suite: winsat
 
-# Phase 2 (Windows) examples, once the suite classes exist:
+# 3DMark (Professional edition, command line) would be a suite class like winsat.py with:
 #  - name: firestrike
 #    suite: 3dmark
 #    options: {definition: firestrike.3dmdef}
-#  - name: nightraid
+#  - name: nightraid            # same suite -> 3DMark stays installed between the two
 #    suite: 3dmark
 #    options: {definition: nightraid.3dmdef}
 
