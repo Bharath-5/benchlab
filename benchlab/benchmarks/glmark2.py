@@ -1,10 +1,11 @@
 """glmark2 - open-source OpenGL benchmark (https://github.com/glmark2/glmark2)."""
 from __future__ import annotations
 
-import re
 import shlex
 
+from benchlab.benchmarks import register_suite
 from benchlab.benchmarks.base import Benchmark
+from benchlab.parsers import RegexParser, Rule
 from benchlab.remote import Worker
 
 REPO = "https://github.com/glmark2/glmark2.git"
@@ -22,16 +23,22 @@ BUILD_DEPS = {
                "libdrm-devel", "libgbm-devel", "libudev-devel"],
 }
 
-# "[build] use-vbo=false: FPS: 2783 FrameTime: 0.359 ms"
-_SCENE_RE = re.compile(r"^\[(?P<scene>[^\]]+)\]\s*(?P<opts>[^:]*):\s*FPS:\s*(?P<fps>[\d.]+)", re.M)
-_SCORE_RE = re.compile(r"glmark2 Score:\s*(?P<score>[\d.]+)")
+PARSER = RegexParser([
+    # "                                  glmark2 Score: 254"
+    Rule(r"glmark2 Score:\s*(?P<score>[\d.]+)", {"glmark2 Score": "score"}),
+    # "[build] use-vbo=false: FPS: 346 FrameTime: 2.895 ms"   ("Unsupported" lines don't match)
+    Rule(r"^\[(?P<scene>[^\]]+)\]\s*(?P<opts>[^:]*):\s*FPS:\s*(?P<fps>[\d.]+)",
+         {"{scene} {opts} FPS": "fps"}),
+])
 
 
+@register_suite("glmark2")
 class Glmark2(Benchmark):
-    suite = "glmark2"
+    parser = PARSER
+    os_support = ("linux",)
 
     def __init__(self, name: str = "glmark2", scenes: list[str] | None = None):
-        self.name = name
+        super().__init__(name, scenes=scenes)
         self.scenes = scenes or []   # empty = full default run
 
     # --- Init ----------------------------------------------------------------
@@ -91,12 +98,3 @@ class Glmark2(Benchmark):
         # Desktop: needs the benchmark user auto-logged-in on :0.
         return (f"DISPLAY=:0 XAUTHORITY=${{XAUTHORITY:-$HOME/.Xauthority}} "
                 f"{shlex.quote(self._bin(w, 'glmark2'))} --fullscreen {bench}")
-
-    def parse(self, log_text: str) -> dict[str, float]:
-        out: dict[str, float] = {}
-        if m := _SCORE_RE.search(log_text):
-            out["glmark2 Score"] = float(m["score"])
-        for m in _SCENE_RE.finditer(log_text):
-            opts = m["opts"].strip()
-            out[f"{m['scene']} {opts} FPS".replace("  ", " ")] = float(m["fps"])
-        return out

@@ -1,7 +1,10 @@
 """Benchmark plugin interface.
 
-A benchmark belongs to a *suite* (the thing that gets installed). Several benchmarks
-can share a suite, e.g. 3DMark Fire Strike and Night Raid both live in suite "3dmark".
+Two concepts:
+  * suite     - the thing that gets installed (a Python class, registered with @register_suite)
+  * benchmark - one named workload of a suite, defined as data in catalogue.yaml
+                (e.g. 3DMark Fire Strike and Night Raid are two benchmarks of suite "3dmark")
+
 Cleanup only uninstalls a suite when the next benchmark on that host uses another suite.
 """
 from __future__ import annotations
@@ -10,14 +13,25 @@ import json
 import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import ClassVar
 
+from benchlab.parsers import Metrics, Parser
 from benchlab.remote import Worker
 
 
 class Benchmark(ABC):
-    name: str            # unique id used on the command line, e.g. "glmark2"
-    suite: str           # install unit shared between benchmarks
+    suite: ClassVar[str]                     # set by @register_suite
+    parser: ClassVar[Parser]                 # declarative parser (see benchlab/parsers.py)
+    result_file: ClassVar[str] = "stdout.log"  # file in each run dir that `parser` reads
+    os_support: ClassVar[tuple[str, ...]] = ("linux",)
     run_timeout: float = 1800
+
+    def __init__(self, name: str, **options):
+        self.name = name
+        self.options = options
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.name} suite={self.suite}>"
 
     # --- lifecycle ---------------------------------------------------------
     @abstractmethod
@@ -33,17 +47,27 @@ class Benchmark(ABC):
 
     @abstractmethod
     def run_command(self, w: Worker) -> str:
-        """Shell command that runs one pass and prints results to stdout."""
-
-    @abstractmethod
-    def parse(self, log_text: str) -> dict[str, float]:
-        """Turn one run log into {metric: value}. Pure function: unit-testable."""
+        """Command for one pass. It runs with cwd = that run's dir; stdout/stderr go to
+        stdout.log there. Anything else it writes into cwd is collected too."""
 
     @abstractmethod
     def uninstall(self, w: Worker) -> None: ...
 
     def version(self, w: Worker) -> str:
         return "unknown"
+
+    def artifact_paths(self, w: Worker) -> list[str]:
+        """Extra remote files/dirs the suite writes *outside* the run dir (e.g. 3DMark's
+        Documents folder). Copied back after execution into <bench>/artifacts/."""
+        return []
+
+    # --- parsing -----------------------------------------------------------
+    def parse(self, text: str) -> Metrics:
+        return self.parser.parse(text)
+
+    def parse_run(self, run_dir: Path) -> Metrics:
+        f = run_dir / self.result_file
+        return self.parse(f.read_text(errors="replace")) if f.exists() else {}
 
     # --- paths -------------------------------------------------------------
     def suite_dir(self, w: Worker) -> str:

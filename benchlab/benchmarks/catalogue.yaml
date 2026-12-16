@@ -1,0 +1,40 @@
+# Benchmark catalogue: named workloads of the registered suites.
+# A new variant of an existing suite needs only an entry here; a new suite needs a
+# Python class with @register_suite (see benchlab/benchmarks/glmark2.py).
+#
+#   name:    id used with --benchmarks (unique)
+#   suite:   install unit; consecutive benchmarks of one suite share an install
+#   options: keyword arguments for the suite class's __init__
+
+benchmarks:
+  - name: glmark2                  # full default scene list
+    suite: glmark2
+
+  - name: glmark2-shading          # same suite -> no reinstall between these two
+    suite: glmark2
+    options:
+      scenes: [shading]
+
+  - name: glmark2-texture
+    suite: glmark2
+    options:
+      scenes: [texture, bump]
+
+# Phase 2 (Windows) examples, once the suite classes exist:
+#  - name: firestrike
+#    suite: 3dmark
+#    options: {definition: firestrike.3dmdef}
+#  - name: nightraid
+#    suite: 3dmark
+#    options: {definition: nightraid.3dmdef}
+
+# Framework self-test (no GPU; use with an `os: local` inventory host):
+  - name: selftest-a
+    suite: selftest
+    options: {score: 100}
+  - name: selftest-b               # same suite as selftest-a -> kept installed between them
+    suite: selftest
+    options: {score: 200}
+  - name: selftest-fail            # simulates a crashing benchmark
+    suite: selftest
+    options: {fail: true}

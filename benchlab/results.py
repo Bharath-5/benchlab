@@ -2,18 +2,25 @@
 from __future__ import annotations
 
 import csv
+import os
 from datetime import datetime
 from pathlib import Path
 
 from benchlab.inventory import PROJECT_ROOT
 
-RESULTS_ROOT = PROJECT_ROOT / "results"
+RESULTS_ROOT = Path(os.environ.get("BENCHLAB_RESULTS", PROJECT_ROOT / "results"))
 
 
 def new_session_dir() -> Path:
-    d = RESULTS_ROOT / datetime.now().strftime("%Y%m%d-%H%M%S")
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    base = RESULTS_ROOT / datetime.now().strftime("%Y%m%d-%H%M%S")
+    d, n = base, 1
+    while True:
+        try:
+            d.mkdir(parents=True)
+            return d
+        except FileExistsError:
+            n += 1
+            d = base.with_name(f"{base.name}-{n}")
 
 
 def build_rows(runs: list[dict[str, float]]) -> list[list]:
@@ -36,3 +43,30 @@ def write_csv(path: Path, runs: list[dict[str, float]]) -> Path:
         w.writerow(["Metric", *(f"Run{i}" for i in range(1, len(runs) + 1)), "Avg"])
         w.writerows(build_rows(runs))
     return path
+
+
+def write_summary(session_dir: Path) -> Path | None:
+    """Cross-device comparison: one row per (benchmark, metric), one Avg column per host.
+
+    Reads every results/<session>/<host>/<host>_<bench>.csv (whichever process wrote it).
+    """
+    table: dict[tuple[str, str], dict[str, str]] = {}
+    hosts: list[str] = []
+    for host_dir in sorted(p for p in session_dir.iterdir() if p.is_dir()):
+        host = host_dir.name
+        for f in sorted(host_dir.glob(f"{host}_*.csv")):
+            bench = f.stem[len(host) + 1:]
+            with f.open(newline="") as fh:
+                for row in csv.DictReader(fh):
+                    table.setdefault((bench, row["Metric"]), {})[host] = row["Avg"]
+            if host not in hosts:
+                hosts.append(host)
+    if not table:
+        return None
+    out = session_dir / "summary.csv"
+    with out.open("w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["Benchmark", "Metric", *hosts])
+        for (bench, metric), vals in table.items():
+            w.writerow([bench, metric, *(vals.get(h, "") for h in hosts)])
+    return out

@@ -17,6 +17,9 @@ def get_worker(host: Host) -> Worker:
     if host.os == "linux":
         from benchlab.remote.linux import LinuxWorker
         return LinuxWorker(host)
+    if host.os == "local":
+        from benchlab.remote.local import LocalWorker  # dry runs / framework self-tests
+        return LocalWorker(host)
     if host.os == "windows":
         from benchlab.remote.windows import WindowsWorker  # phase 2
         return WindowsWorker(host)

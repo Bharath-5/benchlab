@@ -40,6 +40,7 @@ class LinuxWorker(Worker):
     def run(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult:
         r = self.conn.run(cmd, hide=True, warn=True, timeout=timeout, in_stream=False)
         res = CmdResult(r.stdout, r.stderr, r.exited)
+        self._log_result(cmd, res)
         if check and not res.ok:
             raise RemoteError(f"[{self.host.hostname}] `{cmd}` exited {res.exit_code}:\n"
                               f"{res.stderr or res.stdout}")
@@ -93,6 +94,55 @@ class LinuxWorker(Worker):
 
     def exists(self, path: str) -> bool:
         return self.run(f"test -e {shlex.quote(path)}", check=False).ok
+
+    def _archive_dir(self, remote_dir: str) -> str:
+        archive = self.run("mktemp /tmp/benchlab-fetch-XXXXXX.tar.gz").stdout.strip()
+        self.run(f"tar -C {shlex.quote(remote_dir)} -czf {archive} .", timeout=600)
+        return archive
+
+    def run_pass(self, cmd: str, cwd: str, *, timeout: float) -> int:
+        q = shlex.quote(cwd)
+        r = self.run(f"mkdir -p {q} && cd {q} && "
+                     f"timeout --kill-after=30 {int(timeout)} bash -c {shlex.quote(cmd)} "
+                     f"> stdout.log 2>&1", timeout=timeout + 120, check=False)
+        return r.exit_code
+
+    def is_dir(self, remote_path: str) -> bool:
+        return self.run(f"test -d {shlex.quote(remote_path)}", check=False).ok
+
+    def _remove(self, remote_path: str) -> None:
+        self.run(f"rm -f {shlex.quote(remote_path)}", check=False)
+
+    def now(self) -> float:
+        return float(self.run("date +%s.%N").stdout.strip())
+
+    def system_logs(self, since: float) -> dict[str, str]:
+        ts = int(since)
+        logs = {
+            "journal.log": f"journalctl --no-pager -o short-iso --since @{ts}",
+            "kernel.log": f"journalctl --no-pager -o short-iso -k --since @{ts} || dmesg -T",
+        }
+        out = {}
+        for name, cmd in logs.items():
+            r = self.sudo(cmd, check=False, timeout=120)
+            out[name] = r.stdout or r.stderr
+        return out
+
+    def sysinfo(self) -> str:
+        cmds = [
+            "hostname", "uname -a", "cat /etc/os-release",
+            "cat /proc/device-tree/model 2>/dev/null; echo",
+            "lscpu 2>/dev/null || cat /proc/cpuinfo", "free -h", "df -h /",
+            "lspci -nn 2>/dev/null | grep -Ei 'vga|3d|display' || true",
+            "for d in /sys/class/drm/card*/device/uevent; do echo \"$d\"; cat \"$d\"; done",
+            "for f in /sys/class/drm/card*-*/status; do echo \"$f: $(cat $f)\"; done",
+            "cat /proc/cmdline",
+        ]
+        parts = []
+        for c in cmds:
+            r = self.run(c, check=False)
+            parts.append(f"$ {c}\n{(r.stdout or r.stderr).rstrip()}\n")
+        return "\n".join(parts)
 
     def _launch_sysprep(self) -> None:
         remote = posixpath.join(self.workdir, "sysprep.sh")
