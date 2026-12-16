@@ -40,11 +40,21 @@ class Case:
 def pytest_addoption(parser):
     g = parser.getgroup("benchlab")
     g.addoption("--hosts", default="", help="comma list of inventory hostnames, or 'all'")
-    g.addoption("--benchmarks", default="glmark2",
-                help=f"comma list, run in this order (known: {', '.join(benchmarks.CATALOGUE)})")
+    g.addoption("--benchmarks", default=None,
+                help=f"comma list, run in this order (default glmark2; "
+                     f"known: {', '.join(benchmarks.CATALOGUE)})")
     g.addoption("--runs", type=int, default=3)
     g.addoption("--cooldown", type=float, default=60, help="seconds to wait between runs")
     g.addoption("--skip-reboot", action="store_true", help="debug: don't run sysprep")
+
+
+def pytest_configure(config):
+    if config.getoption("--benchmarks") and not config.getoption("--hosts"):
+        # Asked for benchmarks but no machines: fail loudly instead of skipping quietly.
+        names = ", ".join(h.hostname for h in inventory.load()) or "(none - run python -m benchlab.discover)"
+        raise pytest.UsageError(
+            f"--benchmarks given without --hosts. Add --hosts all or --hosts <name>.\n"
+            f"Inventory hosts: {names}")
 
 
 def _selected_hosts(config) -> list[Host]:
@@ -64,7 +74,7 @@ def _selected_hosts(config) -> list[Host]:
 
 def _selected_benchmarks(config) -> list[Benchmark]:
     try:
-        return [benchmarks.get(n.strip()) for n in config.getoption("--benchmarks").split(",")
+        return [benchmarks.get(n.strip()) for n in (config.getoption("--benchmarks") or "glmark2").split(",")
                 if n.strip()]
     except KeyError as e:
         raise pytest.UsageError(str(e)) from None
