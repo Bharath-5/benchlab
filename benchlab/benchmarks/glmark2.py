@@ -40,6 +40,8 @@ class Glmark2(Benchmark):
 
     def init(self, w: Worker) -> None:
         src = shlex.quote(self.src_dir(w))
+        if not w.run("command -v git", check=False).ok:     # fresh/minimal installs
+            w.install_packages({pm: ["git"] for pm in BUILD_DEPS})
         w.run(f"mkdir -p $(dirname {src})")
         w.run(f"if [ -d {src}/.git ]; then git -C {src} pull --ff-only -q; "
               f"else git clone -q --depth 1 {REPO} {src}; fi", timeout=600)

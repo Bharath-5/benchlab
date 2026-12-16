@@ -66,7 +66,9 @@ class TestBenchmark:
         bench = case.bench
         worker.run(f"rm -rf {shlex.quote(bench.runs_dir(worker))}")
         if benchmarks.should_uninstall(bench, next_benchmark):
-            bench.uninstall(worker)
-            print(f"uninstalled suite {bench.suite}")
+            was_installed = bench.is_installed(worker)
+            bench.uninstall(worker)       # also removes partial installs/sources
+            print(f"uninstalled suite {bench.suite}" if was_installed
+                  else f"suite {bench.suite} was not installed; removed leftovers")
         else:
             print(f"keeping suite {bench.suite}: next is {next_benchmark.name}")
