@@ -27,7 +27,7 @@ To resume, tell Claude: "continue from PROGRESS.md". README.md Part 2 has the fu
 ## Pi notes
 - HDMI was forced on for DRM: `video=HDMI-A-1:1280x720@60D` in /boot/firmware/cmdline.txt.
   The original is at /boot/firmware/cmdline.txt.benchlab.bak on the Pi.
-- results/20261216-193140/ is an empty leftover from a failed attempt while the Pi was offline. It's safe to delete.
+- results/20261216-193140/ is a leftover from a failed attempt while the Pi was offline (it holds only a 2-line controller.log). It is safe to delete.
 
 ## Known gaps
 See the README "Roadmap / known limits".
