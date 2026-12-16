@@ -28,17 +28,17 @@ class SelfTest(Benchmark):
         self.score, self.fail = score, fail
 
     def init(self, w: Worker) -> None:
-        w.run(f"mkdir -p {shlex.quote(w.join(w.workdir, 'src'))}")
+        w.make_dir(w.join(w.workdir, "src"))
 
     def install(self, w: Worker) -> None:
-        d = shlex.quote(self.suite_dir(w))
-        w.run(f"mkdir -p {d} && touch {d}/installed")
+        w.make_dir(self.suite_dir(w))
+        w.run(f"touch {shlex.quote(w.join(self.suite_dir(w), 'installed'))}")
 
     def is_installed(self, w: Worker) -> bool:
         return w.exists(w.join(self.suite_dir(w), "installed"))
 
     def uninstall(self, w: Worker) -> None:
-        w.run(f"rm -rf {shlex.quote(self.suite_dir(w))}")
+        w.remove(self.suite_dir(w))
         self.unregister(w)
 
     def run_command(self, w: Worker) -> str:

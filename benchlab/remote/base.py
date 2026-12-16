@@ -1,8 +1,18 @@
-"""OS-agnostic worker interface. Tests and benchmarks only talk to this."""
+"""The Worker interface: everything the framework needs from one remote machine.
+
+Test steps and benchmark suites only ever talk to a `Worker`, never to SSH or a shell
+directly, so supporting a new OS means writing one subclass:
+
+    LinuxWorker   remote/linux.py   bash over SSH (fabric)
+    LocalWorker   remote/local.py   runs on the controller itself (dry runs, tests)
+    WindowsWorker (phase 2)         PowerShell over OpenSSH
+
+A subclass implements the abstract methods below. Reboot handling, directory download and
+command logging are shared and implemented here once.
+"""
 from __future__ import annotations
 
 import logging
-import socket
 import tarfile
 import time
 from abc import ABC, abstractmethod
@@ -10,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from benchlab.inventory import Host
+from benchlab.net import port_open
 
 
 @dataclass
@@ -24,74 +35,95 @@ class CmdResult:
 
 
 class RemoteError(RuntimeError):
-    pass
+    """A remote command failed (non-zero exit with check=True) or the host misbehaved."""
 
 
 class Worker(ABC):
-    """One remote machine. Concrete classes: LinuxWorker, WindowsWorker."""
-
-    #: remote working directory (relative paths in run/put/get are not resolved against it)
+    #: Remote base directory for everything benchlab puts on the machine (e.g. ~/benchlab).
     workdir: str
 
     def __init__(self, host: Host):
         self.host = host
-        # Every command + its output goes here; conftest attaches <host>/controller.log.
+        # Every command and its output is logged here; the pytest layer attaches a file
+        # handler writing results/<session>/<host>/controller.log.
         self.log = logging.getLogger(f"benchlab.host.{host.hostname}")
 
-    # --- primitives -------------------------------------------------------
+    # ------------------------------------------------------------------ commands
     @abstractmethod
-    def run(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult: ...
+    def run(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult:
+        """Run a shell command. With check=True a non-zero exit raises RemoteError."""
 
     @abstractmethod
-    def sudo(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult: ...
+    def sudo(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult:
+        """Like run(), with administrator rights."""
 
     @abstractmethod
-    def put(self, local: Path | str, remote: str) -> None: ...
+    def run_pass(self, cmd: str, cwd: str, *, timeout: float) -> int:
+        """Run one benchmark pass: cwd=`cwd` (created if needed), stdout+stderr ->
+        cwd/stdout.log, killed after `timeout` s. Returns the exit code; never raises on it."""
+
+    # ------------------------------------------------------------------ files
+    @abstractmethod
+    def join(self, *parts: str) -> str:
+        """Join remote path parts with the worker's separator."""
 
     @abstractmethod
-    def get(self, remote: str, local: Path | str) -> None: ...
+    def put(self, local: Path | str, remote: str) -> None:
+        """Upload one file."""
 
     @abstractmethod
-    def boot_id(self) -> str:
-        """A value that changes on every boot."""
+    def get(self, remote: str, local: Path | str) -> None:
+        """Download one file (creates local parent dirs)."""
 
     @abstractmethod
-    def _launch_sysprep(self) -> None:
-        """Copy the sysprep script over and start it detached (it reboots the box)."""
-
-    @abstractmethod
-    def close(self) -> None: ...
-
-    @abstractmethod
-    def _archive_dir(self, remote_dir: str) -> str:
-        """Pack remote_dir into a .tar.gz on the worker; return its remote path."""
-
-    @abstractmethod
-    def _remove(self, remote_path: str) -> None: ...
+    def exists(self, remote_path: str) -> bool: ...
 
     @abstractmethod
     def is_dir(self, remote_path: str) -> bool: ...
 
     @abstractmethod
-    def run_pass(self, cmd: str, cwd: str, *, timeout: float) -> int:
-        """Run one benchmark pass with cwd=`cwd`, stdout+stderr -> cwd/stdout.log, killed after
-        `timeout` seconds. Returns the exit code (never raises on a non-zero exit)."""
+    def make_dir(self, remote_path: str) -> None:
+        """Create a directory and its parents; no error if it exists."""
+
+    @abstractmethod
+    def remove(self, remote_path: str) -> None:
+        """Delete a file or a whole directory tree; no error if it doesn't exist."""
+
+    @abstractmethod
+    def _archive_dir(self, remote_dir: str) -> str:
+        """Pack remote_dir into a .tar.gz on the worker and return the archive's path."""
+
+    # ------------------------------------------------------------------ system
+    @abstractmethod
+    def boot_id(self) -> str:
+        """A value that changes on every boot."""
 
     @abstractmethod
     def now(self) -> float:
-        """Worker's clock, epoch seconds (used to slice system logs)."""
+        """The worker's clock in epoch seconds (used to slice system logs)."""
 
     @abstractmethod
     def system_logs(self, since: float) -> dict[str, str]:
-        """{filename: text} of OS logs since `since` (kernel log, journal, event log...)."""
+        """{filename: text} of OS logs written since `since` (journal, kernel, event log...)."""
 
     @abstractmethod
     def sysinfo(self) -> str:
-        """Human-readable hardware/OS/driver snapshot."""
+        """Human-readable hardware / OS / driver snapshot."""
 
-    # --- shared helpers ---------------------------------------------------
+    @abstractmethod
+    def _launch_sysprep(self) -> None:
+        """Upload the sysprep script and start it detached. It reboots the machine once."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Drop the connection; the next call reconnects."""
+
+    # ------------------------------------------------------------------ shared logic
+    def reachable(self) -> bool:
+        return port_open(self.host.address, self.host.port, timeout=5)
+
     def fetch_dir(self, remote_dir: str, local_dir: Path | str) -> Path:
-        """Copy a whole remote directory tree back (one tar, one transfer)."""
+        """Download a whole remote directory tree into local_dir (one archive, one transfer)."""
         local_dir = Path(local_dir)
         local_dir.mkdir(parents=True, exist_ok=True)
         archive = self._archive_dir(remote_dir)
@@ -102,22 +134,16 @@ class Worker(ABC):
                 tf.extractall(local_dir, filter="data")   # refuses ../ and absolute paths
         finally:
             tmp.unlink(missing_ok=True)
-            self._remove(archive)
+            self.remove(archive)
         return local_dir
 
-    def _log_result(self, cmd: str, res: CmdResult) -> None:
-        self.log.debug("$ %s\n[exit %s]\n%s%s", cmd, res.exit_code, res.stdout,
-                       f"[stderr]\n{res.stderr}" if res.stderr else "")
-
-    @abstractmethod
-    def join(self, *parts: str) -> str:
-        """Join remote path parts with the worker's separator."""
-
-    # --- reboot handling (shared) ----------------------------------------
     def reboot_and_wait(self, *, down_timeout: float = 180, up_timeout: float = 900,
                         poll: float = 5) -> tuple[str, str]:
-        """Run sysprep (reboots once), wait until it's back with a new boot id.
+        """Run sysprep (one reboot) and wait until the machine is back with a NEW boot id.
 
+        1. remember boot id   2. start sysprep detached   3. wait for SSH port to close
+        4. wait for the port to open AND the boot id to differ.
+        A fast reboot missed in step 3 is still caught by the boot-id check in step 4.
         Returns (old_boot_id, new_boot_id).
         """
         old = self.boot_id()
@@ -127,7 +153,6 @@ class Worker(ABC):
         deadline = time.monotonic() + down_timeout
         while time.monotonic() < deadline and self._port_open():
             time.sleep(poll)
-        # If we never saw it go down (very fast reboot), the boot id check below still catches it.
 
         deadline = time.monotonic() + up_timeout
         last_err: Exception | None = None
@@ -137,7 +162,7 @@ class Worker(ABC):
                 continue
             try:
                 new = self.boot_id()
-            except Exception as e:  # noqa: BLE001 - sshd may be up but not accepting yet
+            except Exception as e:  # noqa: BLE001 - sshd can be listening but not ready yet
                 last_err = e
                 self.close()
                 continue
@@ -146,15 +171,13 @@ class Worker(ABC):
         raise RemoteError(f"{self.host.hostname} did not come back with a new boot id "
                           f"within {up_timeout}s (last error: {last_err})")
 
-    def reachable(self) -> bool:
-        return self._port_open(timeout=5)
-
     def _port_open(self, timeout: float = 2) -> bool:
-        try:
-            with socket.create_connection((self.host.address, self.host.port), timeout=timeout):
-                return True
-        except OSError:
-            return False
+        return port_open(self.host.address, self.host.port, timeout)
+
+    def _log_result(self, cmd: str, res: CmdResult) -> None:
+        """Subclasses call this from run() so controller.log records every command."""
+        self.log.debug("$ %s\n[exit %s]\n%s%s", cmd, res.exit_code, res.stdout,
+                       f"[stderr]\n{res.stderr}" if res.stderr else "")
 
     def __enter__(self):
         return self

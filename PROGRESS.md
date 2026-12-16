@@ -1,6 +1,6 @@
 # Progress / resume checkpoint
 
-To resume, tell Claude: "continue from PROGRESS.md". README.md Part 2 has the full design.
+To resume, tell Claude: "continue from PROGRESS.md". README.md Part 2 has the design, Part 3 the developer guide.
 
 ## Decisions
 - No Kubernetes. The controller runs pytest and drives the workers over SSH (fabric). Reasons: reboots, Windows client/GUI limits, and overhead.
@@ -17,10 +17,14 @@ To resume, tell Claude: "continue from PROGRESS.md". README.md Part 2 has the fu
       results in results/20261216-174527/
 - [x] Scale-out: registry/catalogue, parsers, parallel hosts, per-host log/artifact collection,
       summary.csv, LocalWorker + selftest suite, integration tests (20 offline tests pass)
-- [ ] **Hardware re-check of the scale-out changes on rpi.** The Pi was offline when they were finished.
-      Run: `pytest -v -s --hosts rpi --benchmarks selftest-a,selftest-b --runs 3 --cooldown 5`
-      (takes a few minutes: 2 reboots, no build). Then check results/<session>/rpi/ for
-      run_logs/, system/journal.log, system/kernel.log, sysinfo.txt, controller.log.
+- [x] Hardware re-check of the scale-out changes on rpi (2026-12-16): selftest-a/b with 2 reboots,
+      logs + journal/kernel logs + sysinfo collected, suite kept between a and b, then uninstalled.
+- [x] Readability refactor + open-source prep: planning.py, OS-neutral Worker file ops,
+      onboarding module (sudoers mktemp fix), reparse tool, LICENSE (MIT), CI, README Windows setup
+      + developer guide. 23 offline tests + ruff clean.
+- [ ] **glmark2 parser bug (fixed in code, old CSV still wrong):** results/20261216-174527/rpi/rpi_glmark2.csv
+      lacks the 14 scenes whose options contain ':' (19 of 33 scenes + score). Fix it with
+      `benchlab-reparse results/20261216-174527` (old CSV is kept as .bak).
 - [ ] M5 WindowsWorker (plan in README "Windows plan")
 - [ ] M6 first Windows suite (3DMark/Unigine) + suite-sharing check
 

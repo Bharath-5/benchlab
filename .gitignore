@@ -1,7 +1,15 @@
+# environment / build
 .venv/
 __pycache__/
 *.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# machine-specific: never commit
 inventory/hosts.yaml
 inventory/controller_key*
+
+# benchmark output
 results/*
 !results/.gitkeep

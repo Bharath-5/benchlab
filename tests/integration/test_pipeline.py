@@ -69,7 +69,7 @@ def test_two_hosts_two_benchmarks_same_suite(env, tmp_path, parallel):
         for b in ("selftest-a", "selftest-b"):
             for i in (1, 2, 3):
                 run_dir = hd / b / "run_logs" / f"run{i}"
-                assert (run_dir / "stdout.log").read_text().startswith(f"Score: ")
+                assert (run_dir / "stdout.log").read_text().startswith("Score: ")
                 assert (run_dir / "details.txt").exists()          # extra files come back too
             assert (hd / b / "system" / "journal.log").exists()
         log = (hd / "controller.log").read_text()

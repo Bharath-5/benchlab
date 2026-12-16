@@ -1,4 +1,8 @@
-"""Linux worker over SSH (fabric)."""
+"""LinuxWorker: bash over SSH, using fabric (paramiko underneath).
+
+Authentication uses the controller key installed during onboarding. Administrator commands use
+`sudo -n` (never prompts), relying on the NOPASSWD drop-in that onboarding installs.
+"""
 from __future__ import annotations
 
 import posixpath
@@ -13,6 +17,20 @@ from benchlab.remote.base import CmdResult, RemoteError, Worker
 
 SYSPREP = PROJECT_ROOT / "scripts" / "sysprep.sh"
 
+# Linux-only helper used by suites that build from source: package manager -> install command.
+_INSTALL_CMD = {
+    "apt-get": "DEBIAN_FRONTEND=noninteractive apt-get update -q && "
+               "DEBIAN_FRONTEND=noninteractive apt-get install -y -q {names}",
+    "pacman": "pacman -S --needed --noconfirm {names}",
+    "dnf": "dnf install -y {names}",
+    "zypper": "zypper --non-interactive install {names}",
+}
+
+
+def q(s: str) -> str:
+    """Shell-quote one argument."""
+    return shlex.quote(s)
+
 
 class LinuxWorker(Worker):
     def __init__(self, host: Host, key: Path = CONTROLLER_KEY):
@@ -20,12 +38,12 @@ class LinuxWorker(Worker):
         self.key = key
         self._conn: Connection | None = None
 
+    # ------------------------------------------------------------------ connection
     @property
     def conn(self) -> Connection:
         if self._conn is None:
             self._conn = Connection(
-                self.host.address, user=self.host.user, port=self.host.port,
-                connect_timeout=10,
+                self.host.address, user=self.host.user, port=self.host.port, connect_timeout=10,
                 connect_kwargs={"key_filename": str(self.key), "look_for_keys": False,
                                 "allow_agent": False},
             )
@@ -36,7 +54,7 @@ class LinuxWorker(Worker):
             self._conn.close()
             self._conn = None
 
-    # --- primitives -------------------------------------------------------
+    # ------------------------------------------------------------------ commands
     def run(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult:
         r = self.conn.run(cmd, hide=True, warn=True, timeout=timeout, in_stream=False)
         res = CmdResult(r.stdout, r.stderr, r.exited)
@@ -47,8 +65,18 @@ class LinuxWorker(Worker):
         return res
 
     def sudo(self, cmd: str, *, timeout: float | None = None, check: bool = True) -> CmdResult:
-        # -n: never prompt; onboarding installs a NOPASSWD drop-in.
-        return self.run(f"sudo -n bash -c {shlex.quote(cmd)}", timeout=timeout, check=check)
+        return self.run(f"sudo -n bash -c {q(cmd)}", timeout=timeout, check=check)
+
+    def run_pass(self, cmd: str, cwd: str, *, timeout: float) -> int:
+        # `timeout` kills a hung benchmark; the SSH-level timeout is a little longer as a backstop.
+        r = self.run(f"mkdir -p {q(cwd)} && cd {q(cwd)} && "
+                     f"timeout --kill-after=30 {int(timeout)} bash -c {q(cmd)} > stdout.log 2>&1",
+                     timeout=timeout + 120, check=False)
+        return r.exit_code
+
+    # ------------------------------------------------------------------ files
+    def join(self, *parts: str) -> str:
+        return posixpath.join(*parts)
 
     def put(self, local: Path | str, remote: str) -> None:
         self.conn.put(str(local), remote)
@@ -57,89 +85,61 @@ class LinuxWorker(Worker):
         Path(local).parent.mkdir(parents=True, exist_ok=True)
         self.conn.get(remote, str(local))
 
-    def join(self, *parts: str) -> str:
-        return posixpath.join(*parts)
+    def exists(self, remote_path: str) -> bool:
+        return self.run(f"test -e {q(remote_path)}", check=False).ok
 
-    def boot_id(self) -> str:
-        return self.run("cat /proc/sys/kernel/random/boot_id").stdout.strip()
+    def is_dir(self, remote_path: str) -> bool:
+        return self.run(f"test -d {q(remote_path)}", check=False).ok
 
-    # --- helpers ----------------------------------------------------------
-    @cached_property
-    def workdir(self) -> str:
-        home = self.run("printf %s \"$HOME\"").stdout
-        wd = posixpath.join(home, "benchlab")
-        self.run(f"mkdir -p {shlex.quote(wd)}")
-        return wd
+    def make_dir(self, remote_path: str) -> None:
+        self.run(f"mkdir -p {q(remote_path)}")
 
-    @cached_property
-    def pkg_manager(self) -> str:
-        for pm in ("apt-get", "pacman", "dnf", "zypper"):
-            if self.run(f"command -v {pm}", check=False).ok:
-                return pm
-        raise RemoteError(f"[{self.host.hostname}] no supported package manager found")
-
-    def install_packages(self, pkgs: dict[str, list[str]]) -> None:
-        """pkgs maps package manager -> package list, e.g. {"apt-get": [...], "pacman": [...]}."""
-        names = " ".join(shlex.quote(p) for p in pkgs.get(self.pkg_manager, []))
-        if not names:
-            raise RemoteError(f"no package list for {self.pkg_manager}")
-        cmd = {
-            "apt-get": f"DEBIAN_FRONTEND=noninteractive apt-get update -q && "
-                       f"DEBIAN_FRONTEND=noninteractive apt-get install -y -q {names}",
-            "pacman": f"pacman -S --needed --noconfirm {names}",
-            "dnf": f"dnf install -y {names}",
-            "zypper": f"zypper --non-interactive install {names}",
-        }[self.pkg_manager]
-        self.sudo(cmd, timeout=1800)
-
-    def exists(self, path: str) -> bool:
-        return self.run(f"test -e {shlex.quote(path)}", check=False).ok
+    def remove(self, remote_path: str) -> None:
+        self.run(f"rm -rf {q(remote_path)}")
 
     def _archive_dir(self, remote_dir: str) -> str:
         archive = self.run("mktemp /tmp/benchlab-fetch-XXXXXX.tar.gz").stdout.strip()
-        self.run(f"tar -C {shlex.quote(remote_dir)} -czf {archive} .", timeout=600)
+        self.run(f"tar -C {q(remote_dir)} -czf {q(archive)} .", timeout=600)
         return archive
 
-    def run_pass(self, cmd: str, cwd: str, *, timeout: float) -> int:
-        q = shlex.quote(cwd)
-        r = self.run(f"mkdir -p {q} && cd {q} && "
-                     f"timeout --kill-after=30 {int(timeout)} bash -c {shlex.quote(cmd)} "
-                     f"> stdout.log 2>&1", timeout=timeout + 120, check=False)
-        return r.exit_code
+    @cached_property
+    def workdir(self) -> str:
+        home = self.run('printf %s "$HOME"').stdout
+        wd = posixpath.join(home, "benchlab")
+        self.make_dir(wd)
+        return wd
 
-    def is_dir(self, remote_path: str) -> bool:
-        return self.run(f"test -d {shlex.quote(remote_path)}", check=False).ok
-
-    def _remove(self, remote_path: str) -> None:
-        self.run(f"rm -f {shlex.quote(remote_path)}", check=False)
+    # ------------------------------------------------------------------ system
+    def boot_id(self) -> str:
+        return self.run("cat /proc/sys/kernel/random/boot_id").stdout.strip()
 
     def now(self) -> float:
         return float(self.run("date +%s.%N").stdout.strip())
 
     def system_logs(self, since: float) -> dict[str, str]:
         ts = int(since)
-        logs = {
+        commands = {
             "journal.log": f"journalctl --no-pager -o short-iso --since @{ts}",
             "kernel.log": f"journalctl --no-pager -o short-iso -k --since @{ts} || dmesg -T",
         }
         out = {}
-        for name, cmd in logs.items():
+        for name, cmd in commands.items():
             r = self.sudo(cmd, check=False, timeout=120)
             out[name] = r.stdout or r.stderr
         return out
 
     def sysinfo(self) -> str:
-        cmds = [
+        commands = [
             "hostname", "uname -a", "cat /etc/os-release",
             "cat /proc/device-tree/model 2>/dev/null; echo",
             "lscpu 2>/dev/null || cat /proc/cpuinfo", "free -h", "df -h /",
             "lspci -nn 2>/dev/null | grep -Ei 'vga|3d|display' || true",
-            "for d in /sys/class/drm/card*/device/uevent; do echo \"$d\"; cat \"$d\"; done",
-            "for f in /sys/class/drm/card*-*/status; do echo \"$f: $(cat $f)\"; done",
+            'for d in /sys/class/drm/card*/device/uevent; do echo "$d"; cat "$d"; done',
+            'for f in /sys/class/drm/card*-*/status; do echo "$f: $(cat $f)"; done',
             "cat /proc/cmdline",
         ]
         parts = []
-        for c in cmds:
+        for c in commands:
             r = self.run(c, check=False)
             parts.append(f"$ {c}\n{(r.stdout or r.stderr).rstrip()}\n")
         return "\n".join(parts)
@@ -147,5 +147,22 @@ class LinuxWorker(Worker):
     def _launch_sysprep(self) -> None:
         remote = posixpath.join(self.workdir, "sysprep.sh")
         self.put(SYSPREP, remote)
-        # setsid + nohup so the reboot survives our SSH session closing.
-        self.sudo(f"setsid nohup bash {shlex.quote(remote)} >/dev/null 2>&1 < /dev/null &")
+        # setsid + nohup: the reboot must survive our SSH session closing.
+        self.sudo(f"setsid nohup bash {q(remote)} >/dev/null 2>&1 < /dev/null &")
+
+    # ------------------------------------------------------------------ Linux-only helpers
+    @cached_property
+    def pkg_manager(self) -> str:
+        for pm in _INSTALL_CMD:
+            if self.run(f"command -v {pm}", check=False).ok:
+                return pm
+        raise RemoteError(f"[{self.host.hostname}] no supported package manager "
+                          f"({', '.join(_INSTALL_CMD)})")
+
+    def install_packages(self, pkgs: dict[str, list[str]]) -> None:
+        """Install distro packages. `pkgs` maps package manager -> names, e.g.
+        {"apt-get": ["git"], "pacman": ["git"]}; the entry for this machine is used."""
+        names = " ".join(q(p) for p in pkgs.get(self.pkg_manager, []))
+        if not names:
+            raise RemoteError(f"no package list for {self.pkg_manager}")
+        self.sudo(_INSTALL_CMD[self.pkg_manager].format(names=names), timeout=1800)

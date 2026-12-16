@@ -27,7 +27,9 @@ PARSER = RegexParser([
     # "                                  glmark2 Score: 254"
     Rule(r"glmark2 Score:\s*(?P<score>[\d.]+)", {"glmark2 Score": "score"}),
     # "[build] use-vbo=false: FPS: 346 FrameTime: 2.895 ms"   ("Unsupported" lines don't match)
-    Rule(r"^\[(?P<scene>[^\]]+)\]\s*(?P<opts>[^:]*):\s*FPS:\s*(?P<fps>[\d.]+)",
+    # "[loop] fragment-steps=5:fragment-uniform=true:vertex-steps=5: FPS: 135 ..." - options can
+    # contain ':' themselves, so take everything up to the last ": FPS:" (lazy match).
+    Rule(r"^\[(?P<scene>[^\]]+)\]\s*(?P<opts>.*?):\s*FPS:\s*(?P<fps>[\d.]+)",
          {"{scene} {opts} FPS": "fps"}),
 ])
 
@@ -49,7 +51,7 @@ class Glmark2(Benchmark):
         src = shlex.quote(self.src_dir(w))
         if not w.run("command -v git", check=False).ok:     # fresh/minimal installs
             w.install_packages({pm: ["git"] for pm in BUILD_DEPS})
-        w.run(f"mkdir -p $(dirname {src})")
+        w.make_dir(w.join(w.workdir, "src"))
         w.run(f"if [ -d {src}/.git ]; then git -C {src} pull --ff-only -q; "
               f"else git clone -q --depth 1 {REPO} {src}; fi", timeout=600)
 
@@ -66,7 +68,7 @@ class Glmark2(Benchmark):
 
     # --- Setup ---------------------------------------------------------------
     def install(self, w: Worker) -> None:
-        w.install_packages(BUILD_DEPS)          # LinuxWorker helper
+        w.install_packages(BUILD_DEPS)          # LinuxWorker-only helper (suite is Linux-only)
         src, prefix = shlex.quote(self.src_dir(w)), shlex.quote(self.suite_dir(w))
         # ~1 compiler job per GB of RAM (min 1): a Pi Zero (512 MB) OOMs at -j4.
         jobs = "$(( $(awk '/MemTotal/{print int($2/1000000)}' /proc/meminfo) )); " \
@@ -83,7 +85,8 @@ class Glmark2(Benchmark):
         return (r.stdout or r.stderr).strip().splitlines()[0] if r.ok else "unknown"
 
     def uninstall(self, w: Worker) -> None:
-        w.run(f"rm -rf {shlex.quote(self.suite_dir(w))} {shlex.quote(self.src_dir(w))}")
+        w.remove(self.suite_dir(w))
+        w.remove(self.src_dir(w))
         self.unregister(w)
 
     # --- Execute -------------------------------------------------------------

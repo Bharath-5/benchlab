@@ -20,6 +20,7 @@ from rich.table import Table
 
 from benchlab import inventory
 from benchlab.inventory import Host
+from benchlab.net import port_open
 
 console = Console()
 PORTS = {22: "ssh", 5985: "winrm", 3389: "rdp", 445: "smb"}
@@ -42,14 +43,6 @@ class Found:
         return "unknown"
 
 
-def _port_open(ip: str, port: int, timeout: float) -> bool:
-    try:
-        with socket.create_connection((ip, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
 def _ssh_banner(ip: str, timeout: float) -> str:
     try:
         with socket.create_connection((ip, 22), timeout=timeout) as s:
@@ -60,7 +53,7 @@ def _ssh_banner(ip: str, timeout: float) -> str:
 
 
 def probe(ip: str, timeout: float = 0.5) -> Found | None:
-    open_ports = [p for p in PORTS if _port_open(ip, p, timeout)]
+    open_ports = [p for p in PORTS if port_open(ip, p, timeout)]
     if not open_ports:
         return None
     try:
@@ -87,7 +80,9 @@ def default_subnet() -> str:
 
 
 def onboard(found: Found) -> Host | None:
-    from benchlab.remote import connect_with_password  # lazy: fabric import is slow
+    from benchlab.remote.onboarding import (
+        onboard_with_password,  # lazy: fabric is slow to import
+    )
 
     os_ = Prompt.ask("  OS", choices=["linux", "windows"],
                      default=found.os_guess if found.os_guess != "unknown" else "linux")
@@ -101,7 +96,7 @@ def onboard(found: Found) -> Host | None:
         "  Install passwordless-sudo drop-in for this user (needed for reboot/package install)?",
         default=True)
     try:
-        connect_with_password(host, password, install_sudoers=sudoers)
+        onboard_with_password(host, password, install_sudoers=sudoers)
     except Exception as e:  # noqa: BLE001 - report and let user continue
         console.print(f"  [red]Onboarding failed:[/] {e}")
         return None

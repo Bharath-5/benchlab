@@ -1,4 +1,4 @@
-"""Suite registry + benchmark catalogue + run planning.
+"""Suite registry and benchmark catalogue.
 
     @register_suite("glmark2")
     class Glmark2(Benchmark): ...
@@ -8,6 +8,9 @@ catalogue.yaml then turns suites into named benchmarks:
     - name: glmark2-shading
       suite: glmark2
       options: {scenes: [shading]}
+
+Every module in this package (except base) is imported on first use of the catalogue, so a
+new suite file registers itself just by existing.
 """
 from __future__ import annotations
 
@@ -66,21 +69,3 @@ def get(name: str) -> Benchmark:
         return catalogue()[name]
     except KeyError:
         raise KeyError(f"unknown benchmark {name!r}; known: {', '.join(catalogue())}") from None
-
-
-def plan(benches: list[Benchmark], order: str = "given") -> list[Benchmark]:
-    """Run order for one host. 'suite' groups benchmarks of the same suite together
-    (stable, by first appearance) so each suite is installed once."""
-    if order == "given":
-        return list(benches)
-    if order == "suite":
-        first = {}
-        for i, b in enumerate(benches):
-            first.setdefault(b.suite, i)
-        return sorted(benches, key=lambda b: first[b.suite])
-    raise ValueError(f"unknown order {order!r}")
-
-
-def should_uninstall(current: Benchmark, next_bench: Benchmark | None) -> bool:
-    """Keep the suite installed if the next benchmark on this host uses it too."""
-    return next_bench is None or next_bench.suite != current.suite

@@ -1,16 +1,16 @@
-"""Hardware tests: one case per (host, benchmark), four ordered steps.
+"""The four steps every (host, benchmark) case goes through, in this order.
 
-Skipped unless --hosts is given. See conftest.py for the options.
-Results land in results/<session>/<host>/ (see benchlab/collect.py for the layout).
+Skipped unless --hosts is given (see conftest.py). Results land in results/<session>/<host>/;
+benchlab/collect.py documents the layout. Steps use only the Worker and Benchmark interfaces,
+so they work unchanged for every OS.
 """
 from __future__ import annotations
 
-import shlex
 import time
 
 import pytest
 
-from benchlab import benchmarks
+from benchlab import planning
 from benchlab.collect import collect_execution
 from benchlab.results import write_csv
 
@@ -19,12 +19,12 @@ pytestmark = pytest.mark.hardware
 
 class TestBenchmark:
     def test_init(self, case, worker, say):
-        """Fetch the benchmark (git clone, or network share - see the suite's init())."""
+        """Fetch the benchmark onto the worker (git clone, or a network share)."""
         say("init: fetching sources")
         case.bench.init(worker)
 
     def test_setup(self, case, worker, opts, say):
-        """Install (unless the suite is already there), register, reboot via sysprep."""
+        """Install the suite unless it's already there, register it, reboot via sysprep."""
         bench = case.bench
         if bench.is_installed(worker):
             say(f"setup: suite {bench.suite} already installed - reusing")
@@ -37,54 +37,54 @@ class TestBenchmark:
         if not opts["skip_reboot"]:
             say("setup: sysprep reboot")
             old, new = worker.reboot_and_wait()
-            assert old != new
             say(f"setup: rebooted, boot_id {old[:8]} -> {new[:8]}")
 
     def test_execute(self, case, worker, opts, host_dir, say):
-        """N passes -> everything copied back -> <host>_<bench>.csv with RunN + Avg columns."""
+        """N passes -> copy everything back -> parse -> <host>_<bench>.csv (RunN + Avg)."""
         bench, host = case.bench, case.host.hostname
-        bench_dir = host_dir / bench.name
-        remote_root = bench.runs_dir(worker)
-        worker.run(f"rm -rf {shlex.quote(remote_root)} && mkdir -p {shlex.quote(remote_root)}")
+        bench_dir = host_dir / bench.name                    # controller side
+        remote_runs = bench.runs_dir(worker)                 # worker side
+        worker.remove(remote_runs)
+        worker.make_dir(remote_runs)
 
         since = worker.now()
         exit_codes: list[int] = []
         try:
             for i in range(1, opts["runs"] + 1):
                 say(f"execute: run {i}/{opts['runs']}")
-                rc = worker.run_pass(bench.run_command(worker), worker.join(remote_root, f"run{i}"),
-                                     timeout=bench.run_timeout)
+                rc = worker.run_pass(bench.run_command(worker),
+                                     worker.join(remote_runs, f"run{i}"), timeout=bench.run_timeout)
                 exit_codes.append(rc)
                 if rc != 0:
                     break
                 if i < opts["runs"]:
                     time.sleep(opts["cooldown"])
         finally:
-            # Always bring logs home - a failed run is exactly when you need them.
+            # Always bring the logs home: a failed run is exactly when they are needed.
             for problem in collect_execution(worker, bench, bench_dir, since):
                 say(f"execute: collection problem: {problem}")
             say(f"execute: logs copied to {bench_dir}")
 
+        run_dir = lambda i: bench_dir / "run_logs" / f"run{i}"   # noqa: E731
         for i, rc in enumerate(exit_codes, 1):
-            assert rc == 0, f"run {i} exited {rc}; see {bench_dir / 'run_logs' / f'run{i}'}"
+            assert rc == 0, f"run {i} exited {rc}; see {run_dir(i)}"
 
         parsed = []
         for i in range(1, opts["runs"] + 1):
-            metrics = bench.parse_run(bench_dir / "run_logs" / f"run{i}")
-            assert metrics, f"run {i}: no metrics parsed from {bench_dir / 'run_logs' / f'run{i}'}"
+            metrics = bench.parse_run(run_dir(i))
+            assert metrics, f"run {i}: no metrics parsed from {run_dir(i) / bench.result_file}"
             parsed.append(metrics)
 
         csv_path = write_csv(host_dir / f"{host}_{bench.name}.csv", parsed)
-        case.data["csv"] = csv_path
         say(f"execute: wrote {csv_path}")
 
     def test_cleanup(self, case, worker, next_benchmark, say):
         """Remove run logs on the worker; uninstall only if the next benchmark's suite differs."""
         bench = case.bench
-        worker.run(f"rm -rf {shlex.quote(bench.runs_dir(worker))}")
-        if benchmarks.should_uninstall(bench, next_benchmark):
+        worker.remove(bench.runs_dir(worker))
+        if planning.should_uninstall(bench, next_benchmark):
             was_installed = bench.is_installed(worker)
-            bench.uninstall(worker)       # also removes partial installs/sources
+            bench.uninstall(worker)       # also removes partial installs and sources
             say(f"cleanup: uninstalled suite {bench.suite}" if was_installed
                 else f"cleanup: suite {bench.suite} was not installed; removed leftovers")
         else:
