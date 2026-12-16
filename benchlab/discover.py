@@ -96,7 +96,7 @@ def onboard(found: Found) -> Host | None:
     display = "x11"
     if os_ == "linux":
         display = Prompt.ask("  Display mode", choices=["x11", "drm"], default="x11")
-    host = Host(hostname=found.hostname.split(".")[0], ip=found.ip, os=os_, user=user, display=display)
+    host = Host(hostname=short_name(found.hostname), ip=found.ip, os=os_, user=user, display=display)
     sudoers = os_ == "linux" and Confirm.ask(
         "  Install passwordless-sudo drop-in for this user (needed for reboot/package install)?",
         default=True)
@@ -105,8 +105,28 @@ def onboard(found: Found) -> Host | None:
     except Exception as e:  # noqa: BLE001 - report and let user continue
         console.print(f"  [red]Onboarding failed:[/] {e}")
         return None
+    host.hostname = Prompt.ask("  Name for this worker", default=remote_hostname(host) or found.ip)
     console.print(f"  [green]Key installed; {host.hostname} added.[/]")
     return host
+
+
+def short_name(name: str) -> str:
+    """'rpi.local' -> 'rpi', but leave IP addresses alone."""
+    try:
+        ipaddress.ip_address(name)
+        return name
+    except ValueError:
+        return name.split(".")[0]
+
+
+def remote_hostname(host: Host) -> str:
+    """Ask the machine itself (works even when reverse DNS doesn't)."""
+    from benchlab.remote import get_worker
+    try:
+        with get_worker(host) as w:
+            return short_name(w.run("hostname").stdout.strip())
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -130,7 +150,7 @@ def main(argv: list[str] | None = None) -> None:
 
     known = {h.hostname for h in inventory.load()}
     for f in found:
-        tag = " [dim](already in inventory)[/]" if f.hostname.split(".")[0] in known else ""
+        tag = " [dim](already in inventory)[/]" if short_name(f.hostname) in known else ""
         choice = Prompt.ask(f"[bold]{f.hostname}[/] ({f.ip}){tag}  \\[a]dd / \\[s]kip / \\[q]uit",
                             choices=["a", "s", "q"], default="s")
         if choice == "q":

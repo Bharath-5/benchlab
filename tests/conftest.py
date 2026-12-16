@@ -84,7 +84,7 @@ def pytest_generate_tests(metafunc):
     cases = config._benchlab_cases
     if not cases:
         metafunc.parametrize("case", [pytest.param(None, marks=pytest.mark.skip(
-            reason="no --hosts given (hardware tests)"))], ids=["no-hosts"])
+            reason="hardware tests need --hosts all or --hosts <name>[,<name>] (see inventory/hosts.yaml)"))], ids=["no-hosts"])
         return
     metafunc.parametrize("case", cases, ids=[c.id for c in cases])
 
