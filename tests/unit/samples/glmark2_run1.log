@@ -1,0 +1,20 @@
+=======================================================
+    glmark2 2023.01
+=======================================================
+    OpenGL Information
+    GL_VENDOR:      AMD
+    GL_RENDERER:    AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 17.0.6, DRM 3.57)
+    GL_VERSION:     4.6 (Compatibility Profile) Mesa 24.0.5
+    Surface Config: buf=32 r=8 g=8 b=8 a=8 depth=24 stencil=0 samples=0
+    Surface Size:   1920x1080 fullscreen
+=======================================================
+[build] use-vbo=false: FPS: 7183 FrameTime: 0.139 ms
+[build] use-vbo=true: FPS: 9032 FrameTime: 0.111 ms
+[texture] texture-filter=nearest: FPS: 8811 FrameTime: 0.113 ms
+[shading] shading=phong: FPS: 8420 FrameTime: 0.119 ms
+[bump] bump-render=high-poly: FPS: 6120 FrameTime: 0.163 ms
+[terrain] <default>: FPS: 1302 FrameTime: 0.768 ms
+[jellyfish] <default>: Unsupported
+=======================================================
+                                  glmark2 Score: 6811
+=======================================================

@@ -1,0 +1,97 @@
+"""glmark2 - open-source OpenGL benchmark (https://github.com/glmark2/glmark2)."""
+from __future__ import annotations
+
+import re
+import shlex
+
+from benchlab.benchmarks.base import Benchmark
+from benchlab.remote import Worker
+
+REPO = "https://github.com/glmark2/glmark2.git"
+
+BUILD_DEPS = {
+    "apt-get": ["git", "meson", "ninja-build", "pkg-config", "g++", "libpng-dev", "libjpeg-dev",
+                "libx11-dev", "libgl-dev", "libegl-dev", "libdrm-dev", "libgbm-dev", "libudev-dev"],
+    "pacman": ["git", "meson", "ninja", "pkgconf", "gcc", "libpng", "libjpeg-turbo", "libx11",
+               "libglvnd", "libdrm", "mesa", "systemd-libs"],
+    "dnf": ["git", "meson", "ninja-build", "pkgconf-pkg-config", "gcc-c++", "libpng-devel",
+            "libjpeg-turbo-devel", "libX11-devel", "mesa-libGL-devel", "mesa-libEGL-devel",
+            "libdrm-devel", "mesa-libgbm-devel", "systemd-devel"],
+    "zypper": ["git", "meson", "ninja", "pkg-config", "gcc-c++", "libpng16-devel",
+               "libjpeg8-devel", "libX11-devel", "Mesa-libGL-devel", "Mesa-libEGL-devel",
+               "libdrm-devel", "libgbm-devel", "libudev-devel"],
+}
+
+# "[build] use-vbo=false: FPS: 2783 FrameTime: 0.359 ms"
+_SCENE_RE = re.compile(r"^\[(?P<scene>[^\]]+)\]\s*(?P<opts>[^:]*):\s*FPS:\s*(?P<fps>[\d.]+)", re.M)
+_SCORE_RE = re.compile(r"glmark2 Score:\s*(?P<score>[\d.]+)")
+
+
+class Glmark2(Benchmark):
+    suite = "glmark2"
+
+    def __init__(self, name: str = "glmark2", scenes: list[str] | None = None):
+        self.name = name
+        self.scenes = scenes or []   # empty = full default run
+
+    # --- Init ----------------------------------------------------------------
+    def src_dir(self, w: Worker) -> str:
+        return w.join(w.workdir, "src", self.suite)
+
+    def init(self, w: Worker) -> None:
+        src = shlex.quote(self.src_dir(w))
+        w.run(f"mkdir -p $(dirname {src})")
+        w.run(f"if [ -d {src}/.git ]; then git -C {src} pull --ff-only -q; "
+              f"else git clone -q --depth 1 {REPO} {src}; fi", timeout=600)
+
+        # --- Alternative: copy from a network share instead of git ----------
+        # share = "//fileserver/benchmarks"          # SMB/CIFS share
+        # mnt = "/mnt/benchshare"
+        # creds = "/root/.benchshare.cred"           # contains username=..., password=...
+        # w.sudo(f"mkdir -p {mnt} && mount -t cifs {share} {mnt} -o credentials={creds},ro")
+        # w.run(f"rm -rf {src} && cp -r {mnt}/glmark2 {src}")
+        # w.sudo(f"umount {mnt}")
+        #
+        # NFS variant:
+        # w.sudo(f"mount -t nfs fileserver:/export/benchmarks {mnt} -o ro")
+
+    # --- Setup ---------------------------------------------------------------
+    def install(self, w: Worker) -> None:
+        w.install_packages(BUILD_DEPS)          # LinuxWorker helper
+        src, prefix = shlex.quote(self.src_dir(w)), shlex.quote(self.suite_dir(w))
+        w.run(f"cd {src} && rm -rf build && "
+              f"meson setup build -Dflavors=x11-gl,drm-gl --prefix={prefix} && "
+              f"ninja -C build install", timeout=1800)
+
+    def is_installed(self, w: Worker) -> bool:
+        return w.exists(self._bin(w, "glmark2")) and w.exists(self._bin(w, "glmark2-drm"))
+
+    def version(self, w: Worker) -> str:
+        r = w.run(f"{shlex.quote(self._bin(w, 'glmark2'))} --version", check=False)
+        return (r.stdout or r.stderr).strip().splitlines()[0] if r.ok else "unknown"
+
+    def uninstall(self, w: Worker) -> None:
+        w.run(f"rm -rf {shlex.quote(self.suite_dir(w))} {shlex.quote(self.src_dir(w))}")
+        self.unregister(w)
+
+    # --- Execute -------------------------------------------------------------
+    def _bin(self, w: Worker, exe: str) -> str:
+        return w.join(self.suite_dir(w), "bin", exe)
+
+    def run_command(self, w: Worker) -> str:
+        bench = " ".join(f"-b {shlex.quote(s)}" for s in self.scenes)
+        if w.host.display == "drm":
+            # Headless: render straight to the GPU via DRM/KMS (user must be in 'video'/'render').
+            return f"{shlex.quote(self._bin(w, 'glmark2-drm'))} {bench}"
+        # Desktop: needs the benchmark user auto-logged-in on :0.
+        return (f"DISPLAY=:0 XAUTHORITY=${{XAUTHORITY:-$HOME/.Xauthority}} "
+                f"{shlex.quote(self._bin(w, 'glmark2'))} --fullscreen {bench}")
+
+    def parse(self, log_text: str) -> dict[str, float]:
+        out: dict[str, float] = {}
+        if m := _SCORE_RE.search(log_text):
+            out["glmark2 Score"] = float(m["score"])
+        for m in _SCENE_RE.finditer(log_text):
+            opts = m["opts"].strip()
+            out[f"{m['scene']} {opts} FPS".replace("  ", " ")] = float(m["fps"])
+        return out

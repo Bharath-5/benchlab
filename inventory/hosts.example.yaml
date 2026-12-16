@@ -1,0 +1,8 @@
+# Copy to hosts.yaml or generate with:  python -m benchlab.discover --subnet 192.168.1.0/24
+hosts:
+  - hostname: gpu-box-01
+    ip: 192.168.1.50
+    os: linux          # linux | windows
+    user: bench
+    display: x11       # x11 (desktop, autologin on :0) | drm (headless)
+    port: 22
