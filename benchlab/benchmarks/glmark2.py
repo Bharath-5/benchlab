@@ -59,9 +59,12 @@ class Glmark2(Benchmark):
     def install(self, w: Worker) -> None:
         w.install_packages(BUILD_DEPS)          # LinuxWorker helper
         src, prefix = shlex.quote(self.src_dir(w)), shlex.quote(self.suite_dir(w))
-        w.run(f"cd {src} && rm -rf build && "
+        # ~1 compiler job per GB of RAM (min 1): a Pi Zero (512 MB) OOMs at -j4.
+        jobs = "$(( $(awk '/MemTotal/{print int($2/1000000)}' /proc/meminfo) )); " \
+               "[ $J -lt 1 ] && J=1; [ $J -gt $(nproc) ] && J=$(nproc)"
+        w.run(f"J={jobs}; cd {src} && rm -rf build && "
               f"meson setup build -Dflavors=x11-gl,drm-gl --prefix={prefix} && "
-              f"ninja -C build install", timeout=1800)
+              f"ninja -j $J -C build install", timeout=4 * 3600)
 
     def is_installed(self, w: Worker) -> bool:
         return w.exists(self._bin(w, "glmark2")) and w.exists(self._bin(w, "glmark2-drm"))
