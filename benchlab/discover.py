@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> None:
     known = {h.hostname for h in inventory.load()}
     for f in found:
         tag = " [dim](already in inventory)[/]" if f.hostname.split(".")[0] in known else ""
-        choice = Prompt.ask(f"[bold]{f.hostname}[/] ({f.ip}){tag}  [a]dd / [s]kip / [q]uit",
+        choice = Prompt.ask(f"[bold]{f.hostname}[/] ({f.ip}){tag}  \\[a]dd / \\[s]kip / \\[q]uit",
                             choices=["a", "s", "q"], default="s")
         if choice == "q":
             break
