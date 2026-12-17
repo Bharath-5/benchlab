@@ -1,19 +1,19 @@
 /* ---------- themes
    Every colour lives here. A theme is one block of variables on <html data-theme="...">;
    the picker in the top bar sets it and remembers it per browser. Without a choice, the
-   default below applies (midnight, or light when the OS is in light mode). */
+   default below applies: Black coffee (near-black with a faint brown tint, copper accent). */
 :root {
-  --bg: #0d1017;
-  --panel: #151a23;
-  --panel-2: #1b212c;
-  --raised: #222937;
-  --border: #283041;
-  --border-strong: #36405a;
-  --text: #e7eaf2;
-  --muted: #8e97ad;
-  --accent: #6d8cff;
-  --accent-2: #8b6dff;
-  --on-accent: #fff;
+  --bg: #0c0a08;
+  --panel: #13100d;
+  --panel-2: #191512;
+  --raised: #221c17;
+  --border: #2a231d;
+  --border-strong: #3d332a;
+  --text: #ede4da;
+  --muted: #9c8f81;
+  --accent: #e8965a;
+  --accent-2: #d46f45;
+  --on-accent: #1c0f06;
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   --ok: #3ccf8e;
   --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
@@ -21,23 +21,22 @@
   --bad-soft: color-mix(in srgb, var(--bad) 14%, transparent);
   --warn: #f2b84b;
   --warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
-  --linux: #f2b84b;
-  --windows: #4fb3ff;
-  --backdrop: rgba(5, 8, 14, .6);
+  --linux: #e8c15a;
+  --windows: #6cb6ff;
+  --backdrop: rgba(8, 5, 2, .7);
   --radius: 12px;
-  --shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  --shadow: 0 8px 24px rgba(0, 0, 0, .55);
   --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
   color-scheme: dark;
 }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    --bg: #f3f5fa; --panel: #ffffff; --panel-2: #f7f8fc; --raised: #eef1f8;
-    --border: #e1e5ef; --border-strong: #c9d0e0; --text: #1a2030; --muted: #667089;
-    --shadow: 0 8px 24px rgba(30, 40, 70, .12); --backdrop: rgba(30, 40, 70, .35);
-    --linux: #c98a10; --windows: #1f8ee0;
-    color-scheme: light;
-  }
+/* Midnight: blue-slate, indigo accent (the original theme). */
+:root[data-theme="midnight"] {
+  --bg: #0d1017; --panel: #151a23; --panel-2: #1b212c; --raised: #222937;
+  --border: #283041; --border-strong: #36405a; --text: #e7eaf2; --muted: #8e97ad;
+  --accent: #6d8cff; --accent-2: #8b6dff; --on-accent: #fff;
+  --linux: #f2b84b; --windows: #4fb3ff;
+  --shadow: 0 8px 24px rgba(0, 0, 0, .35); --backdrop: rgba(5, 8, 14, .6);
 }
 /* Pure black: OLED-friendly, true #000 background, neutral greys, cool accent. */
 :root[data-theme="black"] {
@@ -45,14 +44,6 @@
   --border: #222; --border-strong: #333; --text: #ededed; --muted: #8a8a8a;
   --accent: #7c9cff; --accent-2: #a78bfa; --on-accent: #fff;
   --shadow: 0 8px 24px rgba(0, 0, 0, .6); --backdrop: rgba(0, 0, 0, .7);
-}
-/* Black coffee: near-black with a faint brown tint, copper accent. */
-:root[data-theme="coffee"] {
-  --bg: #0c0a08; --panel: #13100d; --panel-2: #191512; --raised: #221c17;
-  --border: #2a231d; --border-strong: #3d332a; --text: #ede4da; --muted: #9c8f81;
-  --accent: #e8965a; --accent-2: #d46f45; --on-accent: #1c0f06;
-  --linux: #e8c15a; --windows: #6cb6ff;
-  --shadow: 0 8px 24px rgba(0, 0, 0, .55); --backdrop: rgba(8, 5, 2, .7);
 }
 /* Espresso: warmer, visibly brown panels, amber accent. */
 :root[data-theme="espresso"] {

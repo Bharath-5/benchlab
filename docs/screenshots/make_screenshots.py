@@ -27,7 +27,7 @@ from playwright.sync_api import Page, sync_playwright
 
 OUT = Path(__file__).resolve().parent
 ROOT = OUT.parents[1]
-THEMES = {"": "Midnight (default)", "black": "Pure black", "coffee": "Black coffee",
+THEMES = {"": "Black coffee (default)", "midnight": "Midnight", "black": "Pure black",
           "espresso": "Espresso", "graphite": "Graphite", "light": "Light"}
 VIEWPORT = {"width": 1400, "height": 1000}
 
@@ -123,7 +123,7 @@ def main() -> None:
                 (OUT / "themes").mkdir(exist_ok=True)
                 for theme in THEMES:
                     page = open_page(browser, url, PLAN_LANES, theme)
-                    shot(page, f"themes/{theme or 'midnight'}")
+                    shot(page, f"themes/{theme or 'coffee'}")
                     page.close()
 
             # 4. A real run on the dry-run devices: mid-run, then finished.

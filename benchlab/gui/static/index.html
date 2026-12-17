@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>benchlab</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236d8cff'/%3E%3Cpath d='M8 22l5-7 4 4 7-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<script>try { const t = localStorage.getItem("benchlab.theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e8965a'/%3E%3Cpath d='M8 22l5-7 4 4 7-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>try { let t = localStorage.getItem("benchlab.theme"); if (t === "coffee") { localStorage.removeItem("benchlab.theme"); t = null; } if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -20,9 +20,9 @@
   </div>
   <div class="top-actions">
     <select class="theme-pick" id="theme" aria-label="Colour theme" title="Colour theme">
-      <option value="">Theme: default</option>
+      <option value="">Black coffee</option>
+      <option value="midnight">Midnight</option>
       <option value="black">Pure black</option>
-      <option value="coffee">Black coffee</option>
       <option value="espresso">Espresso</option>
       <option value="graphite">Graphite</option>
       <option value="light">Light</option>

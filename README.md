@@ -251,12 +251,12 @@ every metric, one column per machine. **New run** clears it for the next one.
 
 ![Results: the session folder, the reason for a failure, and the cross-machine summary table](docs/screenshots/results.png)
 
-**Themes.** The picker in the top bar changes the colours and is remembered by your browser.
-*Theme: default* follows your OS (dark or light).
+**Themes.** *Black coffee* is the default. The picker in the top bar switches to another
+theme, and your browser remembers the choice.
 
-| Midnight (default) | Pure black | Black coffee |
+| Black coffee (default) | Midnight | Pure black |
 |---|---|---|
-| ![](docs/screenshots/themes/midnight.png) | ![](docs/screenshots/themes/black.png) | ![](docs/screenshots/themes/coffee.png) |
+| ![](docs/screenshots/themes/coffee.png) | ![](docs/screenshots/themes/midnight.png) | ![](docs/screenshots/themes/black.png) |
 | **Espresso** | **Graphite** | **Light** |
 | ![](docs/screenshots/themes/espresso.png) | ![](docs/screenshots/themes/graphite.png) | ![](docs/screenshots/themes/light.png) |
 
