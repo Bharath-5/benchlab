@@ -1,6 +1,7 @@
 # Benchmark catalogue: named workloads of the registered suites.
-# A new variant of an existing suite needs only an entry here; a new suite needs a
-# Python class with @register_suite (see benchlab/benchmarks/glmark2.py).
+# A new variant of an existing suite needs only an entry here. A benchmark you have in a
+# folder on the controller needs only an entry here too (suite: custom, see hello-bench
+# below). Anything else needs a Python class with @register_suite (see glmark2.py).
 #
 #   name:    id used with --benchmarks (unique)
 #   suite:   install unit; consecutive benchmarks of one suite share an install
@@ -19,6 +20,23 @@ benchmarks:
   - name: winsat
     suite: winsat
 
+# A benchmark from a folder on this controller: copied to the worker, installed, run.
+# The options are documented in benchlab/benchmarks/custom.py and README "Onboarding".
+  - name: hello-bench
+    suite: custom
+    options:
+      source: examples/hello-bench       # folder or file on the controller (~ and relative OK)
+      linux:
+        install: sh install.sh           # runs in the copied folder ($BENCH_SRC)
+        run: '"$BENCH_PREFIX/bench.sh" 200000'
+      windows:
+        install: '& .\install.ps1'
+        run: '& "$env:BENCH_PREFIX\bench.ps1" 200000'
+      parser:
+        regex:
+          - {pattern: '^Score:\s*(?P<v>\d+)', metrics: {Score: v}}
+          - {pattern: '^Time ms:\s*(?P<v>\d+)', metrics: {Time ms: v}}
+
 # 3DMark (Professional edition, command line) would be a suite class like winsat.py with:
 #  - name: firestrike
 #    suite: 3dmark
@@ -34,6 +52,9 @@ benchmarks:
   - name: selftest-b               # same suite as selftest-a -> kept installed between them
     suite: selftest
     options: {score: 200}
+  - name: selftest-slow            # 5 s per pass: watch progress in the GUI
+    suite: selftest
+    options: {score: 300, seconds: 5}
   - name: selftest-fail            # simulates a crashing benchmark
     suite: selftest
     options: {fail: true}

@@ -102,6 +102,9 @@ class LinuxWorker(Worker):
         self.run(f"tar -C {q(remote_dir)} -czf {q(archive)} .", timeout=600)
         return archive
 
+    def _extract_archive(self, archive: str, remote_dir: str) -> None:
+        self.run(f"tar -xzf {q(archive)} -C {q(remote_dir)}", timeout=1800)
+
     @cached_property
     def workdir(self) -> str:
         home = self.run('printf %s "$HOME"').stdout

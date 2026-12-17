@@ -18,13 +18,14 @@ classifiers = [
 [project.scripts]
 benchlab-discover = "benchlab.discover:main"
 benchlab-reparse = "benchlab.reparse:main"
+benchlab-gui = "benchlab.gui.server:main"
 
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.package-data]
-benchlab = ["benchmarks/*.yaml"]
+benchlab = ["benchmarks/*.yaml", "gui/static/*"]
 
 [tool.setuptools.packages.find]
 include = ["benchlab*"]

@@ -6,3 +6,4 @@ hosts:
     user: bench
     display: x11       # x11 (desktop, autologin on :0) | drm (headless)
     port: 22
+    mac: 'aa:bb:cc:dd:ee:01'  # optional: found again by MAC if DHCP changes its IP

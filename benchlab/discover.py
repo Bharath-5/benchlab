@@ -5,6 +5,10 @@
 For each responsive host you can [a]dd it (username + password once) or [s]kip it.
 The password is only used to install the controller's SSH key (and optionally a
 sudoers drop-in); it is never written to disk.
+
+Each host's MAC address is recorded too, so benchlab can find it again if DHCP gives it a
+new IP (e.g. across the sysprep reboot). Re-running discover also refreshes the IPs of
+known hosts by MAC, and fills in the MAC of hosts added before MACs were recorded.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from rich.table import Table
 
 from benchlab import inventory
 from benchlab.inventory import Host
-from benchlab.net import port_open
+from benchlab.net import mac_for_ip, port_open
 
 console = Console()
 PORTS = {22: "ssh", 5985: "winrm", 3389: "rdp", 445: "smb"}
@@ -32,6 +36,7 @@ class Found:
     hostname: str
     open_ports: list[int]
     ssh_banner: str = ""
+    mac: str = ""
 
     @property
     def os_guess(self) -> str:
@@ -68,7 +73,29 @@ def scan(subnet: str, workers: int = 128, timeout: float = 0.5) -> list[Found]:
     net = ipaddress.ip_network(subnet, strict=False)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = pool.map(lambda ip: probe(str(ip), timeout), net.hosts())
-    return sorted((r for r in results if r), key=lambda f: ipaddress.ip_address(f.ip))
+    found = sorted((r for r in results if r), key=lambda f: ipaddress.ip_address(f.ip))
+    for f in found:            # we just connected to each one, so the ARP table knows them
+        f.mac = mac_for_ip(f.ip)
+    return found
+
+
+def reconcile(found: list[Found], hosts: list[Host]) -> list[str]:
+    """Bring known hosts up to date with a scan, in place. Returns what changed.
+
+    - same MAC, different IP  -> the host moved (DHCP): take the new IP
+    - same IP, no MAC on file -> record the MAC (hosts added before MACs were stored)
+    """
+    by_mac = {f.mac: f for f in found if f.mac}
+    by_ip = {f.ip: f for f in found}
+    changes = []
+    for h in hosts:
+        if h.mac and (f := by_mac.get(h.mac)) and f.ip != h.ip:
+            changes.append(f"{h.hostname}: ip {h.ip} -> {f.ip} (matched by MAC {h.mac})")
+            h.ip = f.ip
+        elif not h.mac and (f := by_ip.get(h.ip)) and f.mac:
+            changes.append(f"{h.hostname}: recorded MAC {f.mac}")
+            h.mac = f.mac
+    return changes
 
 
 def default_subnet() -> str:
@@ -95,7 +122,8 @@ def onboard(found: Found) -> Host | None:
         display = Prompt.ask("  Run benchmarks in (desktop = logged-in session, needs autologon; "
                              "console = SSH session, no GUI)", choices=["desktop", "console"],
                              default="desktop")
-    host = Host(hostname=short_name(found.hostname), ip=found.ip, os=os_, user=user, display=display)
+    host = Host(hostname=short_name(found.hostname), ip=found.ip, os=os_, user=user,
+                display=display, mac=found.mac)
     sudoers = os_ == "linux" and Confirm.ask(
         "  Install passwordless-sudo drop-in for this user (needed for reboot/package install)?",
         default=True)
@@ -105,6 +133,9 @@ def onboard(found: Found) -> Host | None:
         console.print(f"  [red]Onboarding failed:[/] {e}")
         return None
     host.hostname = Prompt.ask("  Name for this worker", default=remote_hostname(host) or found.ip)
+    if not host.mac:
+        console.print("  [yellow]MAC unknown (host behind a router?): if its IP changes, "
+                      "update hosts.yaml by hand.[/]")
     console.print(f"  [green]Key installed; {host.hostname} added.[/]")
     return host
 
@@ -139,17 +170,26 @@ def main(argv: list[str] | None = None) -> None:
     console.print(f"Scanning [bold]{subnet}[/] ...")
     found = scan(subnet, timeout=args.timeout)
 
-    table = Table("#", "IP", "Hostname", "Open ports", "OS guess")
+    table = Table("#", "IP", "MAC", "Hostname", "Open ports", "OS guess")
     for i, f in enumerate(found, 1):
-        table.add_row(str(i), f.ip, f.hostname,
+        table.add_row(str(i), f.ip, f.mac or "?", f.hostname,
                       ", ".join(f"{p}/{PORTS[p]}" for p in f.open_ports), f.os_guess)
     console.print(table)
     if args.scan_only or not found:
         return
 
-    known = {h.hostname for h in inventory.load()}
+    hosts = inventory.load()
+    if changes := reconcile(found, hosts):
+        inventory.save(hosts)
+        for c in changes:
+            console.print(f"[cyan]Inventory updated:[/] {c}")
+
+    known_ips = {h.ip for h in hosts}
+    known_macs = {h.mac for h in hosts if h.mac}
+    known_names = {h.hostname for h in hosts}
     for f in found:
-        tag = " [dim](already in inventory)[/]" if short_name(f.hostname) in known else ""
+        known = f.ip in known_ips or f.mac in known_macs or short_name(f.hostname) in known_names
+        tag = " [dim](already in inventory)[/]" if known else ""
         choice = Prompt.ask(f"[bold]{f.hostname}[/] ({f.ip}){tag}  \\[a]dd / \\[s]kip / \\[q]uit",
                             choices=["a", "s", "q"], default="s")
         if choice == "q":

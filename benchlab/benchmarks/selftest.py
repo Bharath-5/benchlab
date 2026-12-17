@@ -21,9 +21,9 @@ class SelfTest(Benchmark):
     os_support = ("linux", "windows", "local")
     run_timeout = 60
 
-    def __init__(self, name: str, score: float = 100, fail: bool = False):
-        super().__init__(name, score=score, fail=fail)
-        self.score, self.fail = score, fail
+    def __init__(self, name: str, score: float = 100, fail: bool = False, seconds: int = 0):
+        super().__init__(name, score=score, fail=fail, seconds=seconds)
+        self.score, self.fail, self.seconds = score, fail, int(seconds)   # seconds: per pass
 
     def init(self, w: Worker) -> None:
         w.make_dir(w.join(w.workdir, "src"))
@@ -45,13 +45,15 @@ class SelfTest(Benchmark):
         if w.host.os == "windows":
             if self.fail:
                 return "[Console]::Error.WriteLine('simulated crash'); exit 3"
-            return (f"$n = [int]((Split-Path -Leaf (Get-Location).Path) -replace '\\D', '')\n"
+            return (f"Start-Sleep -Seconds {self.seconds}\n"
+                    f"$n = [int]((Split-Path -Leaf (Get-Location).Path) -replace '\\D', '')\n"
                     f"\"Score: $({int(self.score)} + $n)\"\n"
                     f"\"scene fps: $(60 + $n)\"\n"
                     f"Set-Content -Path details.txt -Value 'extra detail'")
         if self.fail:
             return "echo 'simulated crash' >&2; exit 3"
-        return (f"n=$(( $(basename $PWD | tr -dc 0-9) ));"
+        return (f"sleep {self.seconds};"
+                f" n=$(( $(basename $PWD | tr -dc 0-9) ));"
                 f" echo \"Score: $(( {int(self.score)} + n ))\";"
                 f" echo \"scene fps: $(( 60 + n ))\";"
                 f" echo 'extra detail' > details.txt")

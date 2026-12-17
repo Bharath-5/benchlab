@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchlab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236d8cff'/%3E%3Cpath d='M8 22l5-7 4 4 7-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>try { const t = localStorage.getItem("benchlab.theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 22l5-7 4 4 8-11"/></svg></span>
+    <span class="brand-name">benchlab</span>
+  </div>
+  <div class="overall" id="overall" hidden>
+    <div class="overall-text"><span id="overall-label">Running</span><span id="overall-pct">0%</span><span id="overall-time" class="muted"></span></div>
+    <div class="bar"><div class="bar-fill" id="overall-bar"></div></div>
+  </div>
+  <div class="top-actions">
+    <select class="theme-pick" id="theme" aria-label="Colour theme" title="Colour theme">
+      <option value="">Theme: default</option>
+      <option value="black">Pure black</option>
+      <option value="coffee">Black coffee</option>
+      <option value="espresso">Espresso</option>
+      <option value="graphite">Graphite</option>
+      <option value="light">Light</option>
+    </select>
+    <span class="pill" id="status-pill">Idle</span>
+    <button class="btn danger" id="stop-btn" hidden>Stop</button>
+    <button class="btn primary big" id="trigger-btn" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Trigger
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Network</h2>
+        <span class="muted small" id="found-count"></span>
+      </div>
+      <form class="scan-row" id="scan-form">
+        <input id="subnet" spellcheck="false" placeholder="192.168.1.0/24" aria-label="Subnet to scan">
+        <button class="btn" id="scan-btn" type="submit">Scan</button>
+      </form>
+      <div class="list" id="found-list">
+        <p class="hint">Scan your network, then drag a machine into <b>Inventory</b> to onboard it.</p>
+      </div>
+    </section>
+
+    <section class="panel dropzone" id="inventory-zone" data-drop="inventory">
+      <div class="panel-head">
+        <h2>Inventory</h2>
+        <button class="btn ghost small" id="add-manual" title="Add a machine by IP">+ By IP</button>
+      </div>
+      <div class="list" id="host-list"></div>
+      <div class="drop-hint">Drop here to onboard</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Benchmarks</h2>
+        <input class="filter" id="bench-filter" placeholder="Filter" aria-label="Filter benchmarks">
+      </div>
+      <div class="chips" id="bench-list"></div>
+    </section>
+  </aside>
+
+  <main class="main">
+    <div class="toolbar" id="toolbar">
+      <div class="field"><label for="runs">Runs</label><input type="number" id="runs" min="1" max="100" value="3"></div>
+      <div class="field"><label for="cooldown">Cooldown (s)</label><input type="number" id="cooldown" min="0" max="3600" value="60"></div>
+      <label class="check"><input type="checkbox" id="order-suite"> Group by suite</label>
+      <label class="check"><input type="checkbox" id="skip-reboot"> Skip reboot <span class="muted">(debug)</span></label>
+      <span class="spacer"></span>
+      <button class="btn ghost" id="add-all-hosts">Add all online hosts</button>
+      <button class="btn ghost" id="clear-board">Clear</button>
+    </div>
+
+    <section class="results" id="results" hidden></section>
+
+    <div class="board dropzone" id="board" data-drop="board">
+      <div class="board-empty" id="board-empty">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4zM8 19h8M12 15v4"/></svg>
+        <p><b>Drag machines here</b> from Inventory to give each one a lane,<br>then drag benchmarks onto the lanes.</p>
+      </div>
+    </div>
+
+    <section class="activity" id="activity">
+      <div class="activity-head">
+        <h2>Activity</h2>
+        <select id="log-filter" aria-label="Filter activity by host"><option value="">All hosts</option></select>
+        <button class="btn ghost small" id="toggle-log">Hide</button>
+      </div>
+      <div class="log" id="log"><p class="hint">Progress appears here when a run starts.</p></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="onboard-dialog">
+  <form method="dialog" id="onboard-form">
+    <h2>Add machine</h2>
+    <p class="muted small" id="onboard-sub"></p>
+    <div class="grid2">
+      <div class="field"><label for="ob-ip">IP address</label><input id="ob-ip" required spellcheck="false"></div>
+      <div class="field"><label for="ob-name">Name <span class="muted">(optional)</span></label><input id="ob-name" placeholder="ask the machine" spellcheck="false"></div>
+    </div>
+    <div class="field"><span class="label">Operating system</span>
+      <div class="seg" id="ob-os">
+        <label><input type="radio" name="os" value="linux" checked><span>Linux</span></label>
+        <label><input type="radio" name="os" value="windows"><span>Windows</span></label>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="ob-user">Username</label><input id="ob-user" required autocomplete="username" spellcheck="false"></div>
+      <div class="field"><label for="ob-pass">Password</label><input id="ob-pass" type="password" required autocomplete="current-password"></div>
+    </div>
+    <p class="muted small">Used once to install benchlab's SSH key. It is never stored.</p>
+    <div class="field"><label for="ob-display">Run benchmarks in</label><select id="ob-display"></select></div>
+    <label class="check" id="ob-sudo-row"><input type="checkbox" id="ob-sudo" checked> Install passwordless sudo for this user (needed for reboots and package installs)</label>
+    <p class="error" id="onboard-error" hidden></p>
+    <div class="dialog-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="onboard-submit" value="ok">Install key &amp; add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <div id="confirm-body" class="confirm-body"></div>
+    <div class="dialog-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="confirm-ok" value="ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -12,16 +12,19 @@ command logging are shared and implemented here once.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import tarfile
 import tempfile
 import time
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from benchlab import inventory
 from benchlab.inventory import Host
-from benchlab.net import port_open
+from benchlab.net import find_ip_by_mac, mac_for_ip, port_open
 
 
 @dataclass
@@ -33,6 +36,29 @@ class CmdResult:
     @property
     def ok(self) -> bool:
         return self.exit_code == 0
+
+
+SOURCE_MARKER = ".benchlab-source"
+
+
+def source_digest(path: Path) -> str:
+    """Fingerprint of a file or folder tree: relative names, sizes and mtimes (fast even
+    for multi-GB installers; any edit, copy-over or touch changes it)."""
+    h = hashlib.sha256()
+    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if not p.is_dir())
+    for f in files:
+        st = f.lstat()
+        rel = f.name if f == path else f.relative_to(path).as_posix()
+        h.update(f"{rel}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()
+
+
+def _portable_member(ti: tarfile.TarInfo) -> tarfile.TarInfo:
+    """Whole-second mtimes (GNU tar rejects some fractional pax mtimes) and no owner names."""
+    ti.mtime = int(ti.mtime)
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    return ti
 
 
 class RemoteError(RuntimeError):
@@ -101,6 +127,20 @@ class Worker(ABC):
     def _archive_dir(self, remote_dir: str) -> str:
         """Pack remote_dir into a .tar.gz on the worker and return the archive's path."""
 
+    @abstractmethod
+    def _extract_archive(self, archive: str, remote_dir: str) -> None:
+        """Unpack a .tar.gz on the worker into the (existing, empty) remote_dir."""
+
+    def read_text(self, remote: str) -> str | None:
+        """Contents of a small remote text file, or None if it doesn't exist."""
+        with tempfile.TemporaryDirectory() as d:
+            local = Path(d) / "download.txt"
+            try:
+                self.get(remote, local)
+            except (FileNotFoundError, OSError):
+                return None
+            return local.read_text(errors="replace")
+
     # ------------------------------------------------------------------ system
     @abstractmethod
     def boot_id(self) -> str:
@@ -128,7 +168,37 @@ class Worker(ABC):
 
     # ------------------------------------------------------------------ shared logic
     def reachable(self) -> bool:
-        return port_open(self.host.address, self.host.port, timeout=5)
+        """SSH port answers - at the inventory address, or at a new one found by MAC."""
+        return port_open(self.host.address, self.host.port, timeout=5) or self.relocate()
+
+    def relocate(self) -> bool:
+        """Find this host again by its MAC after a DHCP change. True if the IP changed.
+
+        Updates self.host.ip (all later connections use it) and hosts.yaml (so the next
+        session starts at the right address). Needs host.mac and the host on the same LAN
+        segment; searches host.extra['subnet'] if set, else the /24 of the last known IP.
+        """
+        if not self.host.mac or not self.host.ip:
+            return False
+        subnet = self.host.extra.get("subnet") or f"{self.host.ip}/24"
+        new_ip = find_ip_by_mac(self.host.mac, subnet, self.host.port, previous=self.host.ip)
+        if not new_ip or new_ip == self.host.ip:
+            return False
+        self.log.warning("%s moved %s -> %s (found by MAC %s)", self.host.hostname,
+                         self.host.ip, new_ip, self.host.mac)
+        self.close()
+        self.host.ip = new_ip
+        try:
+            inventory.update(self.host.hostname, ip=new_ip)
+        except OSError as e:
+            self.log.warning("could not save new ip to the inventory: %s", e)
+        return True
+
+    def is_expected_machine(self) -> bool:
+        """False if the ARP table says the machine at our address has a different MAC
+        (someone else got our old IP). Unknown MACs are given the benefit of the doubt."""
+        seen = mac_for_ip(self.host.address)
+        return not (self.host.mac and seen and seen != self.host.mac)
 
     def fetch_dir(self, remote_dir: str, local_dir: Path | str) -> Path:
         """Download a whole remote directory tree into local_dir (one archive, one transfer)."""
@@ -145,13 +215,50 @@ class Worker(ABC):
             self.remove(archive)
         return local_dir
 
+    def put_dir(self, local: Path | str, remote_dir: str) -> bool:
+        """Copy a controller folder (or a single file) to `remote_dir` on the worker.
+
+        One .tar.gz, one transfer, unpacked on the worker; `remote_dir` is replaced. A
+        fingerprint of the source (names, sizes, modification times) is kept in
+        `remote_dir/.benchlab-source`, so an unchanged source is not sent again.
+        Returns True if it copied, False if the worker already had this exact source.
+        """
+        local = Path(local).expanduser()
+        if not local.exists():
+            raise FileNotFoundError(f"benchmark source not found on the controller: {local}")
+        digest = source_digest(local)
+        marker = self.join(remote_dir, SOURCE_MARKER)
+        if (self.read_text(marker) or "").strip() == digest:
+            self.log.info("%s already on %s (unchanged)", local, self.host.hostname)
+            return False
+        remote_archive = self.join(self.workdir, f"upload-{uuid.uuid4().hex[:8]}.tar.gz")
+        with tempfile.TemporaryDirectory() as d:
+            archive = Path(d) / "upload.tar.gz"
+            with tarfile.open(archive, "w:gz") as tf:
+                for child in (sorted(local.iterdir()) if local.is_dir() else [local]):
+                    tf.add(child, arcname=child.name, filter=_portable_member)
+            self.log.info("copying %s (%.1f MB packed) to %s:%s", local,
+                          archive.stat().st_size / 1e6, self.host.hostname, remote_dir)
+            self.put(archive, remote_archive)
+        try:
+            self.remove(remote_dir)
+            self.make_dir(remote_dir)
+            self._extract_archive(remote_archive, remote_dir)
+        finally:
+            self.remove(remote_archive)
+        self.write_text(marker, digest + "\n")
+        return True
+
     def reboot_and_wait(self, *, down_timeout: float = 180, up_timeout: float = 900,
-                        poll: float = 5) -> tuple[str, str]:
+                        poll: float = 5, relocate_after: float = 60,
+                        relocate_every: float = 30) -> tuple[str, str]:
         """Run sysprep (one reboot) and wait until the machine is back with a NEW boot id.
 
         1. remember boot id   2. start sysprep detached   3. wait for SSH port to close
         4. wait for the port to open AND the boot id to differ.
         A fast reboot missed in step 3 is still caught by the boot-id check in step 4.
+        If it isn't back `relocate_after` s into step 4, look for it by MAC every
+        `relocate_every` s, in case DHCP gave it a new IP (see relocate()).
         Returns (old_boot_id, new_boot_id).
         """
         old = self.boot_id()
@@ -163,9 +270,13 @@ class Worker(ABC):
             time.sleep(poll)
 
         deadline = time.monotonic() + up_timeout
+        next_relocate = time.monotonic() + relocate_after
         last_err: Exception | None = None
         while time.monotonic() < deadline:
             time.sleep(poll)
+            if time.monotonic() >= next_relocate:
+                next_relocate = time.monotonic() + relocate_every
+                self.relocate()
             if not self._port_open():
                 continue
             try:
@@ -174,7 +285,7 @@ class Worker(ABC):
                 last_err = e
                 self.close()
                 continue
-            if new != old:
+            if new != old and self.is_expected_machine():
                 return old, new
         raise RemoteError(f"{self.host.hostname} did not come back with a new boot id "
                           f"within {up_timeout}s (last error: {last_err})")

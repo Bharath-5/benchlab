@@ -51,7 +51,7 @@ class TestBenchmark:
         exit_codes: list[int] = []
         try:
             for i in range(1, opts["runs"] + 1):
-                say(f"execute: run {i}/{opts['runs']}")
+                say(f"execute: run {i}/{opts['runs']}", run=i, runs=opts["runs"])
                 rc = worker.run_pass(bench.run_command(worker),
                                      worker.join(remote_runs, f"run{i}"), timeout=bench.run_timeout)
                 exit_codes.append(rc)

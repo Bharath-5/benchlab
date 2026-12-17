@@ -8,6 +8,8 @@ dist/
 
 # machine-specific: never commit
 inventory/hosts.yaml
+inventory/hosts.lock
+inventory/hosts.tmp
 inventory/controller_key*
 
 # benchmark output

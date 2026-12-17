@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-HOSTS = ["fake1", "fake2"]
+HOSTS = ["fake1", "fake2", "fake3"]
 
 
 @pytest.fixture
@@ -26,9 +26,9 @@ def env(tmp_path):
     return {**os.environ, "BENCHLAB_INVENTORY": str(inv), "BENCHLAB_RESULTS": str(tmp_path / "results")}
 
 
-def run(env, *args):
+def run(env, *args, hosts=("--hosts", "fake1,fake2")):
     p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                        str(ROOT / "tests" / "test_benchmarks.py"), "--hosts", "all",
+                        str(ROOT / "tests" / "test_benchmarks.py"), *hosts,
                         "--runs", "3", "--cooldown", "0", *args],
                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
     sessions = list(Path(env["BENCHLAB_RESULTS"]).iterdir())
@@ -49,17 +49,17 @@ def test_two_hosts_two_benchmarks_same_suite(env, tmp_path, parallel):
 
     if parallel:
         # "[gw1] [ 12%] PASSED tests/test_benchmarks.py::TestBenchmark::test_init[fake1-selftest-a]"
-        procs = {h: set(re.findall(rf"\[(gw\d+)\](?: \[ *\d+%\])? PASSED \S+\[{h}-", p.stdout)) for h in HOSTS}
+        procs = {h: set(re.findall(rf"\[(gw\d+)\](?: \[ *\d+%\])? PASSED \S+\[{h}-", p.stdout)) for h in HOSTS[:2]}
         assert all(len(v) == 1 for v in procs.values()), f"a host was split across processes: {procs}"
         assert procs["fake1"] != procs["fake2"], f"hosts did not run in parallel: {procs}"
 
-    for h in HOSTS:
+    for h in HOSTS[:2]:
         steps = re.findall(rf"\[{h}-(selftest-\w)\] (\w+):", (s / h / "controller.log").read_text())
         order = [k for i, k in enumerate(steps) if i == 0 or steps[i - 1] != k]
         assert order == [(b, st) for b in ("selftest-a", "selftest-b")
                          for st in ("init", "setup", "execute", "cleanup")], order
 
-    for h in HOSTS:
+    for h in HOSTS[:2]:
         hd = s / h
         assert (hd / "sysinfo.txt").exists()
         rows = read_csv(hd / f"{h}_selftest-a.csv")
@@ -92,3 +92,59 @@ def test_failed_run_still_collects_logs_and_cleans_up(env):
     out = s / "fake1" / "selftest-fail" / "run_logs" / "run1" / "stdout.log"
     assert "simulated crash" in out.read_text()
     assert not (s / "fake1" / "fake1_selftest-fail.csv").exists()
+
+
+def test_plan_file_runs_a_different_list_per_host_in_parallel(env, tmp_path):
+    """What the GUI does: one benchmark list per host, every host at once, progress as events."""
+    plan = tmp_path / "plan.yaml"
+    plan.write_text(yaml.safe_dump({"hosts": {"fake1": ["selftest-a", "selftest-b"],
+                                              "fake2": ["selftest-fail"],
+                                              "fake3": ["selftest-b"]}}))
+    ev = tmp_path / "events.jsonl"
+    p, s = run({**env, "BENCHLAB_EVENTS": str(ev)}, "-n", "3", "-v", hosts=("--plan", str(plan)))
+    assert p.returncode == 1, p.stdout + p.stderr            # fake2's benchmark crashes
+    assert "1 failed, 15 passed" in p.stdout, p.stdout
+    assert read_csv(s / "fake1" / "fake1_selftest-b.csv")["Score"]["Avg"] == "202.0"
+    assert read_csv(s / "fake3" / "fake3_selftest-b.csv")["Score"]["Avg"] == "202.0"
+    # fake1's cleanup looked ahead in fake1's own list, not someone else's
+    assert "keeping suite selftest - next is selftest-b" in (s / "fake1" / "controller.log").read_text()
+
+    from benchlab import events
+    evs, _ = events.read(ev)
+    assert evs[0]["kind"] == "session" and evs[0]["plan"]["fake2"] == ["selftest-fail"]
+    assert evs[0]["runs"] == 3 and evs[0]["results"] == str(s)
+    assert evs[-1]["kind"] == "done" and evs[-1]["exitstatus"] == 1
+    assert evs[-1]["summary"] == str(s / "summary.csv")
+    done = {(e["case"], e["step"]): e for e in evs if e["kind"] == "step" and e["status"] != "start"}
+    assert len(done) == 16
+    assert done[("fake2-selftest-fail", "test_execute")]["status"] == "failed"
+    assert "exited 3" in done[("fake2-selftest-fail", "test_execute")]["message"]
+    assert done[("fake2-selftest-fail", "test_cleanup")]["status"] == "passed"
+    runs = [e["run"] for e in evs if e["kind"] == "log" and e["case"] == "fake3-selftest-b" and "run" in e]
+    assert runs == [1, 2, 3]
+    workers = {h: {e["pid"] for e in evs if e.get("host") == h} for h in ("fake1", "fake2", "fake3")}
+    assert all(len(v) == 1 for v in workers.values()) and len(set.union(*workers.values())) == 3
+
+
+def test_plan_file_and_hosts_are_exclusive(env, tmp_path):
+    plan = tmp_path / "plan.yaml"
+    plan.write_text("hosts: {fake1: [selftest-a]}\n")
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                        str(ROOT / "tests" / "test_benchmarks.py"), "--plan", str(plan),
+                        "--hosts", "fake1"], cwd=ROOT, env=env, capture_output=True, text=True,
+                       check=False)
+    assert p.returncode != 0 and "--plan replaces" in p.stderr
+
+
+def test_custom_benchmark_is_copied_installed_run_and_removed(env, tmp_path):
+    """hello-bench (suite: custom): a folder on the controller, copied to each worker."""
+    p, s = run(env, "--benchmarks", "hello-bench", "--runs", "2", "-n", "2")
+    assert p.returncode == 0, p.stdout + p.stderr
+    for h in ("fake1", "fake2"):
+        rows = read_csv(s / h / f"{h}_hello-bench.csv")
+        assert float(rows["Score"]["Avg"]) > 0 and list(rows["Score"])[-1] == "Avg"
+        log = (s / h / "controller.log").read_text()
+        assert "setup: installing suite hello-bench" in log
+        assert "cleanup: uninstalled suite hello-bench" in log
+        wd = tmp_path / h / "benchlab"
+        assert not (wd / "src" / "hello-bench").exists() and not (wd / "suites" / "hello-bench").exists()

@@ -52,6 +52,31 @@ jobs:
           pytest tests/test_benchmarks.py -v --hosts winci
           --benchmarks selftest-a,selftest-b --runs 2 --cooldown 0 --skip-reboot
 
+      - name: A benchmark from a controller folder is copied, installed and run (suite custom)
+        run: >
+          pytest tests/test_benchmarks.py -v --hosts winci
+          --benchmarks hello-bench --runs 2 --cooldown 0 --skip-reboot
+
+      - name: Large uploads go over SFTP and arrive intact
+        shell: python
+        run: |
+          import hashlib, os, pathlib, tempfile
+          from benchlab import inventory
+          from benchlab.remote import get_worker
+          w = get_worker(next(h for h in inventory.load() if h.hostname == "winci"))
+          w._sftp_put_orig, used = w._sftp_put, []
+          w._sftp_put = lambda l, r: (used.append(r), w._sftp_put_orig(l, r))
+          src = pathlib.Path(tempfile.mkdtemp())
+          (src / "big.bin").write_bytes(os.urandom(5_000_000))
+          dest = w.join(w.workdir, "src", "sftp-check")
+          assert w.put_dir(src, dest) and used, "expected an SFTP upload"
+          assert not w.put_dir(src, dest), "unchanged source was sent again"
+          big = w.join(dest, "big.bin")
+          remote = w.run(f"(Get-FileHash -Algorithm SHA256 -LiteralPath '{big}').Hash").stdout.strip()
+          assert remote.lower() == hashlib.sha256((src / "big.bin").read_bytes()).hexdigest(), remote
+          w.remove(dest)
+          print("SFTP upload OK:", used)
+
       - name: A crashing benchmark must fail but still bring its logs home
         shell: bash
         run: |

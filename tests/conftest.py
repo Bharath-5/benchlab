@@ -2,9 +2,10 @@
 onto pytest.
 
     pytest --hosts all --benchmarks glmark2,glmark2-shading --runs 3 --cooldown 60 [-n 4]
+    pytest --plan plan.yaml -n 10          # a different benchmark list per host
 
 How it fits together
-  1. Options      --hosts/--benchmarks/--order/--runs/--cooldown/--skip-reboot
+  1. Options      --hosts/--benchmarks or --plan, --order/--runs/--cooldown/--skip-reboot
   2. Parametrize  every (host, benchmark) pair becomes a `case` for the 4 steps in
                   test_benchmarks.py; items are sorted host -> plan position -> step.
   3. Incremental  the first failed step of a case is remembered; its later steps are skipped,
@@ -15,6 +16,8 @@ How it fits together
   5. Results      the controller process creates results/<session>/ and passes it to the xdist
                   workers; each host gets <session>/<host>/ with controller.log + sysinfo.txt.
                   summary.csv is written once everything has finished.
+  6. Events       with BENCHLAB_EVENTS=<file>, progress is also written as JSON lines for
+                  front-ends (benchlab/events.py; the GUI reads it).
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from benchlab import benchmarks, inventory, planning, results
+from benchlab import benchmarks, events, inventory, planning, results
 from benchlab.benchmarks.base import Benchmark
 from benchlab.planning import Case
 from benchlab.remote import Worker, get_worker
@@ -40,6 +43,9 @@ def pytest_addoption(parser):
     g.addoption("--hosts", default="", help="'all' or a comma list of inventory hostnames")
     g.addoption("--benchmarks", default=None,
                 help="comma list (default glmark2); see benchlab/benchmarks/catalogue.yaml")
+    g.addoption("--plan", default=None,
+                help="YAML file with one benchmark list per host (see benchlab/planning.py); "
+                     "replaces --hosts/--benchmarks")
     g.addoption("--order", choices=planning.ORDERS, default="given",
                 help="'suite' groups benchmarks of one suite so it is installed once per host")
     g.addoption("--runs", type=int, default=3, help="passes per benchmark")
@@ -47,7 +53,13 @@ def pytest_addoption(parser):
     g.addoption("--skip-reboot", action="store_true", help="debug: don't run sysprep")
 
 
+def _has_plan(config) -> bool:
+    return bool(config.getoption("--hosts") or config.getoption("--plan"))
+
+
 def pytest_configure(config):
+    if config.getoption("--plan") and (config.getoption("--hosts") or config.getoption("--benchmarks")):
+        raise pytest.UsageError("--plan replaces --hosts/--benchmarks; give one or the other")
     if config.getoption("--benchmarks") and not config.getoption("--hosts"):
         # Asked for benchmarks but no machines: fail loudly instead of quietly skipping.
         names = ", ".join(h.hostname for h in inventory.load()) or "(none - run python -m benchlab.discover)"
@@ -74,16 +86,20 @@ def pytest_generate_tests(metafunc):
 
 
 def _build_plan(config) -> None:
-    spec = config.getoption("--hosts")
+    spec, plan_file = config.getoption("--hosts"), config.getoption("--plan")
+    order = config.getoption("--order")
     names = (config.getoption("--benchmarks") or "glmark2").split(",")
     try:
-        hosts = planning.select_hosts(spec, inventory.load()) if spec else []
-        benches = planning.plan([benchmarks.get(n.strip()) for n in names if n.strip()],
-                                config.getoption("--order"))
-    except (KeyError, ValueError) as e:
+        if plan_file:
+            host_plans = planning.load_plan_file(plan_file, inventory.load(), benchmarks.get, order)
+        else:
+            hosts = planning.select_hosts(spec, inventory.load()) if spec else []
+            benches = planning.plan([benchmarks.get(n.strip()) for n in names if n.strip()], order)
+            host_plans = planning.same_plan(hosts, benches)
+    except (KeyError, ValueError, OSError) as e:
         raise pytest.UsageError(str(e)) from None
-    config._benchlab_cases = planning.build_cases(hosts, benches)
-    config._benchlab_plan = benches          # same plan for every host
+    config._benchlab_host_plans = host_plans
+    config._benchlab_cases = planning.build_cases(host_plans)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -107,6 +123,8 @@ def pytest_runtest_setup(item):
     case = _case_of(item)
     if case is None:
         return
+    events.emit("step", case=case.id, host=case.host.hostname, bench=case.bench.name,
+                step=item.originalname, status="start")
     if case.host.os not in case.bench.os_support:
         pytest.skip(f"{case.bench.name} does not support {case.host.os}")
     if case.failed_step and item.originalname not in ALWAYS_RUN:
@@ -119,7 +137,23 @@ def pytest_runtest_makereport(item, call):
     case = _case_of(item)
     if case and report.failed and case.failed_step is None:   # includes fixture errors
         case.failed_step = item.originalname
+    if case and item.originalname in STEPS and _step_finished(report):
+        events.emit("step", case=case.id, host=case.host.hostname, bench=case.bench.name,
+                    step=item.originalname, status=report.outcome, message=_reason(call, report))
     return report
+
+
+def _step_finished(report) -> bool:
+    """One event per step: its call phase, or the setup phase when that failed or skipped."""
+    return report.when == "call" or (report.when == "setup" and not report.passed)
+
+
+def _reason(call, report) -> str:
+    if report.skipped and isinstance(report.longrepr, tuple):
+        return str(report.longrepr[2]).removeprefix("Skipped: ")
+    if report.failed and call.excinfo is not None:
+        return call.excinfo.exconly()[:500]
+    return ""
 
 
 # ============================================================ 4. parallel (xdist)
@@ -158,7 +192,7 @@ def _configure_session_dir(config) -> None:
     if _is_xdist_worker(config):
         if SESSION_KEY in config.workerinput:
             config._benchlab_session_dir = Path(config.workerinput[SESSION_KEY])
-    elif config.getoption("--hosts") and not config.option.collectonly:
+    elif _has_plan(config) and not config.option.collectonly:
         config._benchlab_session_dir = results.new_session_dir()
         if config.pluginmanager.hasplugin("xdist"):
             config.pluginmanager.register(_XdistController(config._benchlab_session_dir))
@@ -179,11 +213,26 @@ def host_logger(hostname: str, host_dir: Path) -> logging.Logger:
     return log
 
 
-def pytest_sessionfinish(session):
+def pytest_sessionstart(session):
+    config = session.config
+    if events.enabled() and _has_plan(config) and not _is_xdist_worker(config):
+        if not hasattr(config, "_benchlab_cases"):
+            _build_plan(config)              # with -n, collection only happens in the workers
+        events.emit("session", results=config._benchlab_session_dir,
+                    runs=config.getoption("--runs"),
+                    plan={h.hostname: [b.name for b in p] for h, p in config._benchlab_host_plans})
+
+
+def pytest_sessionfinish(session, exitstatus):
     config = session.config
     d = config._benchlab_session_dir
-    if d is not None and d.exists() and not _is_xdist_worker(config):
-        config._benchlab_summary = results.write_summary(d)
+    if _is_xdist_worker(config):
+        return
+    summary = None
+    if d is not None and d.exists():
+        summary = config._benchlab_summary = results.write_summary(d)
+    if _has_plan(config):
+        events.emit("done", exitstatus=int(exitstatus), results=d, summary=summary)
 
 
 def pytest_terminal_summary(terminalreporter, config):
@@ -242,9 +291,10 @@ def say(case: Case, host_dir: Path):
     """Progress message -> controller.log, and the console when run with -s."""
     log = host_logger(case.host.hostname, host_dir)
 
-    def _say(msg: str) -> None:
+    def _say(msg: str, **fields) -> None:
         line = f"[{case.id}] {msg}"
         log.info(line)
+        events.emit("log", case=case.id, host=case.host.hostname, message=msg, **fields)
         print(f"{time.strftime('%H:%M:%S')} {line}", flush=True)
     return _say
 
@@ -256,5 +306,5 @@ def opts(request) -> dict:
 
 
 @pytest.fixture
-def next_benchmark(case: Case, request) -> Benchmark | None:
-    return planning.next_in_plan(request.config._benchlab_plan, case.position)
+def next_benchmark(case: Case) -> Benchmark | None:
+    return case.next_bench

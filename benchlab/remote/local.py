@@ -86,6 +86,9 @@ class LocalWorker(Worker):
         self.run(f"tar -C {shlex.quote(remote_dir)} -czf {shlex.quote(archive)} .")
         return archive
 
+    def _extract_archive(self, archive: str, remote_dir: str) -> None:
+        self.run(f"tar -xzf {shlex.quote(archive)} -C {shlex.quote(remote_dir)}")
+
     # ------------------------------------------------------------------ system
     def boot_id(self) -> str:
         return self._boot.read_text()

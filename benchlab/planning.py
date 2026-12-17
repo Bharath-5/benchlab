@@ -1,11 +1,23 @@
 """What runs where, and in which order. Pure logic, no pytest and no network.
 
-A *case* is one (host, benchmark) pair. Every host runs the same ordered benchmark list
-(its *plan*); a case goes through the steps init -> setup -> execute -> cleanup.
+A *case* is one (host, benchmark) pair. Each host runs an ordered benchmark list (its
+*plan*): the same list for every host (--hosts/--benchmarks), or one list per host from a
+plan file (--plan, written by hand or by the GUI). A case goes through the steps
+init -> setup -> execute -> cleanup.
+
+Plan file (YAML; hosts run in parallel, each host's list in order):
+
+    hosts:
+      rpi:  [glmark2, glmark2-shading]
+      win1: [winsat]
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
 
 from benchlab.benchmarks.base import Benchmark
 from benchlab.inventory import Host
@@ -19,6 +31,7 @@ class Case:
     bench: Benchmark
     host_index: int                  # position of the host in --hosts
     position: int                    # position of the benchmark in this host's plan
+    next_bench: Benchmark | None = None  # what this host runs next (decides the uninstall)
     failed_step: str | None = None   # first step that failed; later steps are skipped
 
     @property
@@ -55,10 +68,35 @@ def plan(benches: list[Benchmark], order: str = "given") -> list[Benchmark]:
     raise ValueError(f"unknown order {order!r} (expected one of {ORDERS})")
 
 
-def build_cases(hosts: list[Host], benches_in_plan_order: list[Benchmark]) -> list[Case]:
-    return [Case(h, b, hi, bi)
-            for hi, h in enumerate(hosts)
-            for bi, b in enumerate(benches_in_plan_order)]
+HostPlan = tuple[Host, list[Benchmark]]
+
+
+def build_cases(host_plans: list[HostPlan]) -> list[Case]:
+    return [Case(h, b, hi, bi, next_in_plan(plan_, bi))
+            for hi, (h, plan_) in enumerate(host_plans)
+            for bi, b in enumerate(plan_)]
+
+
+def same_plan(hosts: list[Host], benches: list[Benchmark]) -> list[HostPlan]:
+    return [(h, list(benches)) for h in hosts]
+
+
+def load_plan_file(path: Path, inventory: list[Host], get_bench: Callable[[str], Benchmark],
+                   order: str = "given") -> list[HostPlan]:
+    """Per-host plans from a plan file (format in the module docstring). Hosts with an empty
+    list are left out; unknown hosts or benchmarks raise ValueError / KeyError."""
+    data = yaml.safe_load(Path(path).read_text()) or {}
+    entries = data.get("hosts") or {}
+    if not isinstance(entries, dict):
+        raise ValueError(f"{path}: 'hosts' must map hostnames to benchmark lists")  # noqa: TRY004 - bad file content
+    by_name = {h.hostname: h for h in inventory}
+    if missing := [n for n in entries if n not in by_name]:
+        raise ValueError(f"{path}: hosts not in the inventory: {', '.join(missing)}")
+    for name, names in entries.items():
+        if dupes := sorted({b for b in names or [] if names.count(b) > 1}):
+            raise ValueError(f"{path}: {name} lists {', '.join(dupes)} more than once")
+    return [(by_name[name], plan([get_bench(b) for b in names], order))
+            for name, names in entries.items() if names]
 
 
 def next_in_plan(plan_: list[Benchmark], position: int) -> Benchmark | None:

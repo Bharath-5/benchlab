@@ -8,9 +8,11 @@ How commands are sent
     no `&&`, `||`, `??`, `?.` or ternaries.
 
 Files
-    Files travel as base64 inside commands (no SFTP), so Windows paths need no translation.
-    That's fine for the small files benchlab uploads (scripts, registry.json); large
-    downloads (run logs) are tarred first with the tar.exe that ships with Windows 10+.
+    Small files travel as base64 inside commands, so Windows paths need no translation and
+    no SFTP is needed for scripts and registry.json. Larger uploads (benchmark packages, see
+    Worker.put_dir) go over SFTP, which Windows OpenSSH Server enables by default; if SFTP is
+    unavailable they fall back to base64 chunks (slow: ~1 KB per command). Large downloads
+    (run logs) are tarred first with the tar.exe that ships with Windows 10+.
 
 Benchmark passes (`host.display`)
     desktop (default)  GUI/DirectX benchmarks must run in the logged-in desktop session, not
@@ -43,6 +45,13 @@ SYSPREP = PROJECT_ROOT / "scripts" / "sysprep.ps1"
 # cmd.exe (sshd's default shell unless changed) accepts at most 8191 characters per command.
 MAX_COMMAND_CHARS = 8000
 UPLOAD_CHUNK_BYTES = 1024          # base64 twice (data, then the script) ~ x3.6: stays under the limit
+SFTP_MIN_BYTES = 64 * 1024         # uploads at least this big use SFTP
+
+
+def sftp_path(windows_path: str) -> str:
+    r"""C:\Users\bench\x -> /C:/Users/bench/x (the form Windows OpenSSH's SFTP server expects)."""
+    p = windows_path.replace("\\", "/")
+    return p if p.startswith("/") else "/" + p
 
 
 # ---------------------------------------------------------------- PowerShell helpers
@@ -238,7 +247,19 @@ if (Test-Path -LiteralPath {ps_quote(exitcode_file)}) {{ $code = (Get-Content -L
         self.put_bytes(remote, text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
 
     def put(self, local: Path | str, remote: str) -> None:
-        self.put_bytes(remote, Path(local).read_bytes())
+        local = Path(local)
+        if local.stat().st_size >= SFTP_MIN_BYTES:
+            try:
+                self._sftp_put(local, remote)
+                return
+            except Exception as e:  # noqa: BLE001 - SSHException, IOError, EOFError...
+                self.log.warning("SFTP upload to %s failed (%s); falling back to base64 "
+                                 "chunks, which is slow for big files", self.host.hostname, e)
+        self.put_bytes(remote, local.read_bytes())
+
+    def _sftp_put(self, local: Path, remote: str) -> None:
+        """Windows OpenSSH's SFTP takes C:\\x\\y as /C:/x/y."""
+        self.conn.put(str(local), sftp_path(remote))
 
     def put_bytes(self, remote: str, data: bytes) -> None:
         q = ps_quote(remote)
@@ -281,6 +302,9 @@ $archive = Join-Path $env:TEMP ('benchlab-fetch-' + [guid]::NewGuid().ToString('
 tar.exe -czf $archive -C {ps_quote(remote_dir)} .
 $archive
 """, timeout=600).stdout.strip().splitlines()[-1]
+
+    def _extract_archive(self, archive: str, remote_dir: str) -> None:
+        self.run(f"tar.exe -xzf {ps_quote(archive)} -C {ps_quote(remote_dir)}", timeout=1800)
 
     def _true(self, script: str) -> bool:
         return self.run(script).stdout.strip().lower() == "true"

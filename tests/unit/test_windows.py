@@ -220,6 +220,7 @@ def every_script() -> dict[str, str]:
     w.make_dir(r"C:\d")
     w.remove(r"C:\d")
     w._archive_dir(r"C:\d")
+    w._extract_archive(r"C:\a.tar.gz", r"C:\d")
     w.boot_id()
     w.now()
     w.system_logs(0)
@@ -228,14 +229,15 @@ def every_script() -> dict[str, str]:
     w.run_pass("x", r"C:\r", timeout=5)          # desktop: scheduled task
     w.desktop = False
     w.run_pass("x", r"C:\r", timeout=5)          # console: Start-Process
-    host_w = type("W", (), {"host": Host("w", "1", os="windows")})()
     scripts = {f"worker-{i}": s for i, s in enumerate(w.scripts)}
     scripts |= {"CMD_PS1": CMD_PS1.format(command="exit 0"), "PASS_PS1": PASS_PS1,
                 "sysprep.ps1": (PROJECT_ROOT / "scripts" / "sysprep.ps1").read_text(),
                 "onboarding": wrap_script(WINDOWS_ADD_KEY.format(key="'ssh-ed25519 AAAA x'"))}
     for name, b in catalogue().items():
         if "windows" in b.os_support:
-            scripts[f"bench-{name}"] = b.run_command(host_w)
+            scripts[f"bench-{name}"] = b.run_command(w)
+            if cmd := getattr(b, "commands", {}).get("windows", {}).get("install"):
+                scripts[f"bench-{name}-install"] = b._with_env(w, cmd, cwd=r"C:\s")
     return scripts
 
 
