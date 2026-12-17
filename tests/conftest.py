@@ -3,6 +3,7 @@ onto pytest.
 
     pytest --hosts all --benchmarks glmark2,glmark2-shading --runs 3 --cooldown 60 [-n 4]
     pytest --plan plan.yaml -n 10          # a different benchmark list per host
+    pytest --resume results/<session> -n 10   # finish a session that was interrupted
 
 How it fits together
   1. Options      --hosts/--benchmarks or --plan, --order/--runs/--cooldown/--skip-reboot
@@ -13,14 +14,19 @@ How it fits together
   4. Parallel     with -n N (pytest-xdist) each case carries xdist_group(<hostname>) and the
                   'loadgroup' scheduler is forced: one process owns a host and runs its steps
                   in order; different hosts run in different processes at the same time.
-  5. Results      the controller process creates results/<session>/ and passes it to the xdist
-                  workers; each host gets <session>/<host>/ with controller.log + sysinfo.txt.
+  5. Results      the controller process creates results/<session>/ (records the plan in
+                  session.yaml) and passes it to the xdist workers; each host gets
+                  <session>/<host>/ with controller.log, sysinfo.txt and device.json.
                   summary.csv is written once everything has finished.
+  7. Resume       --resume <session> re-runs that session's plan into the same folder:
+                  cases with a result and a finished cleanup are skipped, cases with a result
+                  but no cleanup only clean up, everything else runs again.
   6. Events       with BENCHLAB_EVENTS=<file>, progress is also written as JSON lines for
                   front-ends (benchlab/events.py; the GUI reads it).
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -28,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from benchlab import benchmarks, events, inventory, planning, results
+from benchlab.results import case_csv, complete_marker
 from benchlab.benchmarks.base import Benchmark
 from benchlab.planning import Case
 from benchlab.remote import Worker, get_worker
@@ -51,15 +58,36 @@ def pytest_addoption(parser):
     g.addoption("--runs", type=int, default=3, help="passes per benchmark")
     g.addoption("--cooldown", type=float, default=60, help="seconds to wait between passes")
     g.addoption("--skip-reboot", action="store_true", help="debug: don't run sysprep")
+    g.addoption("--resume", default=None, metavar="SESSION",
+                help="results/<session> folder of an interrupted run: run what has no result "
+                     "yet, with that session's plan and settings")
 
 
 def _has_plan(config) -> bool:
-    return bool(config.getoption("--hosts") or config.getoption("--plan"))
+    return bool(config.getoption("--hosts") or config.getoption("--plan")
+                or config.getoption("--resume"))
+
+
+def _resume_meta(config) -> dict:
+    """session.yaml of the --resume folder; its settings replace the command line's."""
+    d = Path(config.getoption("--resume"))
+    meta = results.read_session(d)
+    if not meta or not meta.get("plan"):
+        raise pytest.UsageError(f"--resume {d}: no session.yaml with a plan there (only "
+                                f"sessions started by this version of benchlab can be resumed)")
+    return meta
 
 
 def pytest_configure(config):
     if config.getoption("--plan") and (config.getoption("--hosts") or config.getoption("--benchmarks")):
         raise pytest.UsageError("--plan replaces --hosts/--benchmarks; give one or the other")
+    if config.getoption("--resume"):
+        if config.getoption("--plan") or config.getoption("--hosts") or config.getoption("--benchmarks"):
+            raise pytest.UsageError("--resume uses the session's own plan; drop --plan/--hosts/--benchmarks")
+        meta = _resume_meta(config)
+        o = config.option
+        o.runs, o.cooldown = int(meta.get("runs", o.runs)), float(meta.get("cooldown", o.cooldown))
+        o.order, o.skip_reboot = meta.get("order", o.order), bool(meta.get("skip_reboot", o.skip_reboot))
     if config.getoption("--benchmarks") and not config.getoption("--hosts"):
         # Asked for benchmarks but no machines: fail loudly instead of quietly skipping.
         names = ", ".join(h.hostname for h in inventory.load()) or "(none - run python -m benchlab.discover)"
@@ -90,7 +118,10 @@ def _build_plan(config) -> None:
     order = config.getoption("--order")
     names = (config.getoption("--benchmarks") or "glmark2").split(",")
     try:
-        if plan_file:
+        if resume := config.getoption("--resume"):
+            host_plans = planning.plans_from_dict(_resume_meta(config)["plan"], inventory.load(),
+                                                  benchmarks.get, order, source=resume)
+        elif plan_file:
             host_plans = planning.load_plan_file(plan_file, inventory.load(), benchmarks.get, order)
         else:
             hosts = planning.select_hosts(spec, inventory.load()) if spec else []
@@ -100,6 +131,12 @@ def _build_plan(config) -> None:
         raise pytest.UsageError(str(e)) from None
     config._benchlab_host_plans = host_plans
     config._benchlab_cases = planning.build_cases(host_plans)
+    if config.getoption("--resume"):
+        d = Path(config.getoption("--resume"))
+        for c in config._benchlab_cases:
+            if case_csv(d, c.host.hostname, c.bench.name).exists():
+                done = complete_marker(d, c.host.hostname, c.bench.name).exists()
+                c.resume = "done" if done else "cleanup"
 
 
 def pytest_collection_modifyitems(config, items):
@@ -127,6 +164,10 @@ def pytest_runtest_setup(item):
                 step=item.originalname, status="start")
     if case.host.os not in case.bench.os_support:
         pytest.skip(f"{case.bench.name} does not support {case.host.os}")
+    if case.resume == "done":
+        pytest.skip("resume: already done in the interrupted session")
+    if case.resume == "cleanup" and item.originalname != "test_cleanup":
+        pytest.skip("resume: already measured in the interrupted session")
     if case.failed_step and item.originalname not in ALWAYS_RUN:
         pytest.skip(f"previous step {case.failed_step} failed")
 
@@ -193,7 +234,8 @@ def _configure_session_dir(config) -> None:
         if SESSION_KEY in config.workerinput:
             config._benchlab_session_dir = Path(config.workerinput[SESSION_KEY])
     elif _has_plan(config) and not config.option.collectonly:
-        config._benchlab_session_dir = results.new_session_dir()
+        resume = config.getoption("--resume")
+        config._benchlab_session_dir = Path(resume).resolve() if resume else results.new_session_dir()
         if config.pluginmanager.hasplugin("xdist"):
             config.pluginmanager.register(_XdistController(config._benchlab_session_dir))
 
@@ -215,12 +257,23 @@ def host_logger(hostname: str, host_dir: Path) -> logging.Logger:
 
 def pytest_sessionstart(session):
     config = session.config
-    if events.enabled() and _has_plan(config) and not _is_xdist_worker(config):
-        if not hasattr(config, "_benchlab_cases"):
-            _build_plan(config)              # with -n, collection only happens in the workers
-        events.emit("session", results=config._benchlab_session_dir,
-                    runs=config.getoption("--runs"),
-                    plan={h.hostname: [b.name for b in p] for h, p in config._benchlab_host_plans})
+    d = config._benchlab_session_dir
+    if not _has_plan(config) or _is_xdist_worker(config) or d is None:
+        return
+    if not hasattr(config, "_benchlab_cases"):
+        _build_plan(config)                  # with -n, collection only happens in the workers
+    plan = {h.hostname: [b.name for b in p] for h, p in config._benchlab_host_plans}
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    if config.getoption("--resume"):
+        resumed = (results.read_session(d) or {}).get("resumed") or []
+        results.write_session(d, status="running", resumed=[*resumed, now])
+    else:
+        results.write_session(d, started=now, status="running", plan=plan,
+                              runs=config.getoption("--runs"), cooldown=config.getoption("--cooldown"),
+                              order=config.getoption("--order"),
+                              skip_reboot=config.getoption("--skip-reboot"))
+    events.emit("session", results=d, runs=config.getoption("--runs"), plan=plan,
+                resumed=bool(config.getoption("--resume")))
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -231,6 +284,12 @@ def pytest_sessionfinish(session, exitstatus):
     summary = None
     if d is not None and d.exists():
         summary = config._benchlab_summary = results.write_summary(d)
+        if _has_plan(config) and results.read_session(d) is not None:
+            interrupted = exitstatus == pytest.ExitCode.INTERRUPTED
+            results.write_session(d, finished=time.strftime("%Y-%m-%d %H:%M:%S"),
+                                  exitstatus=int(exitstatus),
+                                  status="stopped" if interrupted else
+                                  "incomplete" if results.pending_cases(d) else "complete")
     if _has_plan(config):
         events.emit("done", exitstatus=int(exitstatus), results=d, summary=summary)
 
@@ -283,6 +342,10 @@ def host_dir(case: Case, session_dir: Path, worker: Worker) -> Path:
             (d / "sysinfo.txt").write_text(worker.sysinfo())
         except Exception as e:  # noqa: BLE001 - informational only
             worker.log.warning("sysinfo failed: %s", e)
+        try:
+            (d / results.DEVICE_FILE).write_text(json.dumps(worker.facts(), indent=2))
+        except Exception as e:  # noqa: BLE001 - informational only
+            worker.log.warning("device facts failed: %s", e)
     return d
 
 

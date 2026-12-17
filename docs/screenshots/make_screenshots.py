@@ -36,6 +36,14 @@ EXAMPLE_HOSTS = [
     {"hostname": "win-desk", "ip": "192.0.2.42", "os": "windows", "user": "bench", "display": "desktop"},
 ]
 DRY = ["dryrun-1", "dryrun-2", "dryrun-3"]
+FACTS = [{"Model": "Raspberry Pi 4 Model B (example)", "OS": "Debian GNU/Linux 12", "Kernel": "6.6.51",
+          "CPU": "Cortex-A72 (4 threads)", "GPU": "v3d", "Driver": "Mesa 24.2", "RAM": "3.7 GB"},
+         {"Model": "Mini PC (example)", "OS": "Ubuntu 24.04 LTS", "Kernel": "6.8.0",
+          "CPU": "Intel Core i5-8500T (6 threads)", "GPU": "Intel UHD Graphics 630", "Driver": "Mesa 24.0",
+          "RAM": "15.5 GB"},
+         {"Model": "Desktop (example)", "OS": "Fedora Linux 41", "Kernel": "6.11.4",
+          "CPU": "AMD Ryzen 5 5600G (12 threads)", "GPU": "AMD Radeon Vega 7", "Driver": "Mesa 24.2",
+          "RAM": "31.2 GB"}]
 SCAN = {"changes": [], "found": [
     {"ip": "192.0.2.21", "hostname": "rpi", "open_ports": [22], "ssh_banner": "SSH-2.0-OpenSSH_9.2p1 Debian",
      "mac": "", "os_guess": "linux", "known": True},
@@ -60,10 +68,12 @@ RUN_LANES = [
 
 def start_server(tmp: Path) -> tuple[subprocess.Popen, str]:
     hosts = EXAMPLE_HOSTS + [{"hostname": h, "ip": "127.0.0.1", "os": "local",
-                              "extra": {"workdir": str(tmp / h)}} for h in DRY]
+                              "extra": {"workdir": str(tmp / h), "facts": FACTS[i]}}
+                             for i, h in enumerate(DRY)]
     (tmp / "hosts.yaml").write_text(yaml.safe_dump({"hosts": hosts}, sort_keys=False))
     env = {**os.environ, "BENCHLAB_INVENTORY": str(tmp / "hosts.yaml"),
-           "BENCHLAB_RESULTS": str(tmp / "results")}
+           "BENCHLAB_RESULTS": str(tmp / "results"),
+           "BENCHLAB_LOCAL_CATALOGUE": str(tmp / "benchmarks.yaml")}
     p = subprocess.Popen([sys.executable, "-m", "benchlab.gui.server", "--port", "0", "--no-browser"],
                          cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
     url = re.search(r"http://\S+/", p.stdout.readline()).group(0)
@@ -137,6 +147,45 @@ def main() -> None:
             page.wait_for_selector("#results:not([hidden]) table", timeout=180_000)
             page.wait_for_timeout(600)
             shot(page, "results")
+
+            # 5. A second run of the same plan, then History and Compare.
+            page.click("text=New run")
+            page.click("#trigger-btn")
+            page.click("#confirm-ok")
+            page.wait_for_selector("#results:not([hidden]) table", timeout=180_000)
+            page.click("text=New run")
+            page.click("#tab-history")
+            page.wait_for_selector(".session-card table.bars")
+            page.wait_for_timeout(400)
+            shot(page, "history")
+            page.select_option(".session-card select", index=1)
+            page.wait_for_selector("table.compare")
+            page.wait_for_timeout(400)
+            shot(page, "compare")
+
+            # 6. The form for your own benchmark.
+            page.click("#tab-plan")
+            page.click("#new-bench")
+            page.fill("#bf-name", "mybench")
+            page.fill("#bf-source", "examples/hello-bench")
+            page.click("#bf-check")
+            page.wait_for_selector("#bf-source-info:has-text('Folder')")
+            for os_, install, run in (("linux", "sh install.sh", '"$BENCH_PREFIX/bench.sh" 200000'),
+                                      ("windows", "& .\\install.ps1", '& "$env:BENCH_PREFIX\\bench.ps1" 200000')):
+                box = page.locator(f"fieldset[data-os={os_}]")
+                box.locator("[data-cmd=install]").fill(install)
+                box.locator("[data-cmd=run]").fill(run)
+            page.locator("#bf-rules .metric").fill("Score")
+            page.locator("#bf-rules .pattern").fill(r"^Score:\s*(?P<v>\d+)")
+            page.click("summary:has-text('Test the rules')")
+            page.fill("#bf-sample", "Score: 245352\nTime ms: 815\n")
+            page.click("#bf-test")
+            page.wait_for_selector("#bf-test-result:has-text('Score =')")
+            page.set_viewport_size({"width": 1400, "height": 1500})
+            page.wait_for_timeout(300)
+            box = page.locator("#bench-dialog").bounding_box()
+            shot(page, "bench-form", clip={"x": box["x"] - 16, "y": box["y"] - 16,
+                                           "width": box["width"] + 32, "height": box["height"] + 32})
             page.close()
         finally:
             browser.close()

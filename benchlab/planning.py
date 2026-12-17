@@ -33,6 +33,7 @@ class Case:
     position: int                    # position of the benchmark in this host's plan
     next_bench: Benchmark | None = None  # what this host runs next (decides the uninstall)
     failed_step: str | None = None   # first step that failed; later steps are skipped
+    resume: str | None = None        # --resume: "done" (skip it) or "cleanup" (only clean up)
 
     @property
     def id(self) -> str:
@@ -86,15 +87,20 @@ def load_plan_file(path: Path, inventory: list[Host], get_bench: Callable[[str],
     """Per-host plans from a plan file (format in the module docstring). Hosts with an empty
     list are left out; unknown hosts or benchmarks raise ValueError / KeyError."""
     data = yaml.safe_load(Path(path).read_text()) or {}
-    entries = data.get("hosts") or {}
+    return plans_from_dict(data.get("hosts") or {}, inventory, get_bench, order, source=str(path))
+
+
+def plans_from_dict(entries: dict, inventory: list[Host], get_bench: Callable[[str], Benchmark],
+                    order: str = "given", source: str = "plan") -> list[HostPlan]:
+    """{hostname: [benchmark, ...]} -> per-host plans (a plan file's or session.yaml's)."""
     if not isinstance(entries, dict):
-        raise ValueError(f"{path}: 'hosts' must map hostnames to benchmark lists")  # noqa: TRY004 - bad file content
+        raise ValueError(f"{source}: 'hosts' must map hostnames to benchmark lists")  # noqa: TRY004 - bad file content
     by_name = {h.hostname: h for h in inventory}
     if missing := [n for n in entries if n not in by_name]:
-        raise ValueError(f"{path}: hosts not in the inventory: {', '.join(missing)}")
+        raise ValueError(f"{source}: hosts not in the inventory: {', '.join(missing)}")
     for name, names in entries.items():
         if dupes := sorted({b for b in names or [] if names.count(b) > 1}):
-            raise ValueError(f"{path}: {name} lists {', '.join(dupes)} more than once")
+            raise ValueError(f"{source}: {name} lists {', '.join(dupes)} more than once")
     return [(by_name[name], plan([get_bench(b) for b in names], order))
             for name, names in entries.items() if names]
 

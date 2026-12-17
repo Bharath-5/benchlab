@@ -14,6 +14,10 @@
     <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 22l5-7 4 4 8-11"/></svg></span>
     <span class="brand-name">benchlab</span>
   </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" role="tab" id="tab-plan" data-view="plan" aria-selected="true">Plan &amp; run</button>
+    <button class="tab" role="tab" id="tab-history" data-view="history" aria-selected="false">History</button>
+  </nav>
   <div class="overall" id="overall" hidden>
     <div class="overall-text"><span id="overall-label">Running</span><span id="overall-pct">0%</span><span id="overall-time" class="muted"></span></div>
     <div class="bar"><div class="bar-fill" id="overall-bar"></div></div>
@@ -35,7 +39,7 @@
   </div>
 </header>
 
-<div class="layout">
+<div class="layout" id="view-plan">
   <aside class="sidebar">
     <section class="panel">
       <div class="panel-head">
@@ -63,7 +67,10 @@
     <section class="panel">
       <div class="panel-head">
         <h2>Benchmarks</h2>
-        <input class="filter" id="bench-filter" placeholder="Filter" aria-label="Filter benchmarks">
+        <span class="head-actions">
+          <input class="filter" id="bench-filter" placeholder="Filter" aria-label="Filter benchmarks">
+          <button class="btn ghost small" id="new-bench" title="Add your own benchmark from a folder on this computer">+ New</button>
+        </span>
       </div>
       <div class="chips" id="bench-list"></div>
     </section>
@@ -80,6 +87,7 @@
       <button class="btn ghost" id="clear-board">Clear</button>
     </div>
 
+    <section class="banner" id="resume-banner" hidden></section>
     <section class="results" id="results" hidden></section>
 
     <div class="board dropzone" id="board" data-drop="board">
@@ -99,6 +107,64 @@
     </section>
   </main>
 </div>
+
+<div class="history" id="view-history" hidden>
+  <aside class="sidebar history-list">
+    <div class="panel-head"><h2>Sessions</h2><button class="btn ghost small" id="refresh-sessions">Refresh</button></div>
+    <p class="hint small" id="sessions-root"></p>
+    <div class="list" id="session-list"></div>
+  </aside>
+  <main class="history-main" id="session-detail">
+    <div class="board-empty"><p><b>Pick a session</b> on the left to see its results.</p></div>
+  </main>
+</div>
+
+<dialog id="bench-dialog" class="wide">
+  <form method="dialog" id="bench-form">
+    <h2 id="bench-title">New benchmark</h2>
+    <p class="muted small">A benchmark in a folder on this computer. benchlab copies the folder to each
+      machine, runs the install command there once, then the run command for every pass.</p>
+    <div class="grid2">
+      <div class="field"><label for="bf-name">Name</label><input id="bf-name" required spellcheck="false" placeholder="mybench"></div>
+      <div class="field"><label for="bf-package">Package <span class="muted">(optional)</span></label><input id="bf-package" spellcheck="false" placeholder="same as name"></div>
+    </div>
+    <div class="field"><label for="bf-source">Folder or file on this computer</label>
+      <div class="scan-row"><input id="bf-source" required spellcheck="false" placeholder="~/benchmarks/mybench"><button class="btn" type="button" id="bf-check">Check</button></div>
+      <span class="small muted" id="bf-source-info"></span>
+    </div>
+    <fieldset class="osbox" data-os="linux">
+      <legend><label class="check"><input type="checkbox" data-enable> Linux <span class="muted">(bash)</span></label></legend>
+      <div class="field"><label>Install <span class="muted">(optional, runs once in the copied folder)</span></label><input data-cmd="install" spellcheck="false" placeholder="sh install.sh"></div>
+      <div class="field"><label>Run <span class="muted">(every pass)</span></label><input data-cmd="run" spellcheck="false" placeholder='"$BENCH_SRC/mybench" --quick'></div>
+      <div class="field"><label>Uninstall <span class="muted">(optional)</span></label><input data-cmd="uninstall" spellcheck="false"></div>
+    </fieldset>
+    <fieldset class="osbox" data-os="windows">
+      <legend><label class="check"><input type="checkbox" data-enable> Windows <span class="muted">(PowerShell)</span></label></legend>
+      <div class="field"><label>Install <span class="muted">(optional, runs once in the copied folder)</span></label><input data-cmd="install" spellcheck="false" placeholder="&amp; .\install.ps1"></div>
+      <div class="field"><label>Run <span class="muted">(every pass)</span></label><input data-cmd="run" spellcheck="false" placeholder='&amp; "$env:BENCH_SRC\mybench.exe" --quick'></div>
+      <div class="field"><label>Uninstall <span class="muted">(optional)</span></label><input data-cmd="uninstall" spellcheck="false"></div>
+    </fieldset>
+    <p class="muted small">Commands can use <code>BENCH_SRC</code> (the copied folder), <code>BENCH_PREFIX</code> (an empty folder to install into) and <code>BENCH_RUN_DIR</code> (this pass's folder): <code>$BENCH_SRC</code> in bash, <code>$env:BENCH_SRC</code> in PowerShell.</p>
+    <div class="field"><span class="label">Numbers to read from the output</span>
+      <div id="bf-rules" class="rules"></div>
+      <button class="btn ghost small" type="button" id="bf-add-rule">+ Another number</button>
+      <span class="small muted">A Python regular expression. Put the number in the last <code>(?P&lt;name&gt;…)</code> group. Earlier groups can be used in the metric name as <code>{group}</code>.</span>
+    </div>
+    <details class="field">
+      <summary class="small">Test the rules on output you saved</summary>
+      <textarea id="bf-sample" rows="5" spellcheck="false" placeholder="Paste the benchmark's output here"></textarea>
+      <div class="scan-row"><button class="btn small" type="button" id="bf-test">Test</button><span class="small" id="bf-test-result"></span></div>
+    </details>
+    <div class="field"><label for="bf-timeout">Time limit per pass (seconds)</label><input id="bf-timeout" type="number" min="10" value="1800"></div>
+    <p class="error" id="bench-error" hidden></p>
+    <div class="dialog-actions">
+      <button class="btn danger" type="button" id="bf-delete" hidden>Delete</button>
+      <span class="spacer"></span>
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="bench-submit" value="ok">Save</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="onboard-dialog">
   <form method="dialog" id="onboard-form">

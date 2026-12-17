@@ -27,12 +27,33 @@ _INSTALL_CMD = {
 }
 
 
+# Device facts, best effort: every probe may be missing on a minimal system.
+LINUX_FACTS = r"""
+m=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
+[ -z "$m" ] && m="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) $(cat /sys/class/dmi/id/product_name 2>/dev/null)"
+echo "Model=$m"
+. /etc/os-release 2>/dev/null; echo "OS=${PRETTY_NAME:-$(uname -s)}"
+echo "Kernel=$(uname -r)"
+c=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -1)
+[ -z "$c" ] && c=$(sed -n 's/^\(model name\|Model\|Hardware\)[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo | head -1)
+echo "CPU=$c ($(nproc) threads)"
+g=$(lspci 2>/dev/null | grep -Ei 'vga|3d|display' | head -1 | sed 's/^[^ ]* [^:]*: //')
+d=$(for x in /sys/class/drm/card[0-9]/device/driver; do [ -e "$x" ] && basename "$(readlink -f "$x")"; done | sort -u | tr '\n' ' ')
+echo "GPU=${g:-$d}"
+v=$(glxinfo -B 2>/dev/null | sed -n 's/^OpenGL version string: //p' | head -1)
+[ -z "$v" ] && v=$( (dpkg-query -W -f='Mesa ${Version}' libgl1-mesa-dri || rpm -q --qf 'Mesa %{VERSION}' mesa-dri-drivers || pacman -Q mesa) 2>/dev/null | head -1)
+echo "Driver=${v:-$d}"
+echo "RAM=$(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo)"
+"""
+
+
 def q(s: str) -> str:
     """Shell-quote one argument."""
     return shlex.quote(s)
 
 
 class LinuxWorker(Worker):
+    _FACTS_SCRIPT = LINUX_FACTS
     def __init__(self, host: Host, key: Path = CONTROLLER_KEY):
         super().__init__(host)
         self.key = key

@@ -25,6 +25,7 @@ class Benchmark(ABC):
     result_file: ClassVar[str] = "stdout.log"  # file in each run dir that `parser` reads
     os_support: ClassVar[tuple[str, ...]] = ("linux",)
     run_timeout: float = 1800
+    local: bool = False                      # defined in inventory/benchmarks.yaml
 
     def __init__(self, name: str, **options):
         self.name = name

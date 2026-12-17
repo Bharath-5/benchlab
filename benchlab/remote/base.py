@@ -158,6 +158,19 @@ class Worker(ABC):
     def sysinfo(self) -> str:
         """Human-readable hardware / OS / driver snapshot."""
 
+    def facts(self) -> dict[str, str]:
+        """Short device description for the summary: Model, OS, Kernel, CPU, GPU, Driver,
+        RAM (whichever can be found). Subclasses provide `_FACTS_SCRIPT`, printing key=value."""
+        r = self.run(self._FACTS_SCRIPT, check=False, timeout=60)
+        out = {}
+        for line in r.stdout.splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k.strip() and v.strip():
+                out[k.strip()] = " ".join(v.split())
+        return out
+
+    _FACTS_SCRIPT = "true"
+
     @abstractmethod
     def _launch_sysprep(self) -> None:
         """Upload the sysprep script and start it detached. It reboots the machine once."""

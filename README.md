@@ -13,8 +13,10 @@ command line.
 |---|---|
 | Linux workers (desktop X11, headless DRM) | ✅ verified on hardware (Raspberry Pi Zero 2 W) |
 | Parallel execution across devices | ✅ verified by the integration tests |
-| Browser GUI (drag-and-drop schedule, live progress) | ✅ tested against 10 fake local devices in Chromium; not yet with real workers |
-| Your own benchmark from a controller folder (`suite: custom`) | ✅ tested on fake local devices. A Windows CI check exists but hasn't run yet. Not yet tried on real workers. |
+| Browser GUI (schedule, live progress, history, compare) | ✅ used on a real Raspberry Pi; history, compare and the benchmark form tested on fake local devices in Chromium |
+| Resume after a power cut, run statistics, device details | ✅ tested on fake local devices; resume and device details also on real Windows in CI |
+| Your own benchmark from a controller folder (`suite: custom`) | ✅ tested on fake local devices, and on real Windows in CI (copy over SFTP, install, run). Not yet tried on a real Linux worker. |
+| vkmark (Vulkan, Linux) | ⚠️ implemented; parser written from vkmark's output format. Not yet run on hardware (the Pi Zero 2 W has no Vulkan driver). |
 | Windows 10/11 workers | ⚠️ implemented and unit-tested. Runs on real Windows in CI (console mode). Not yet run on a real Windows PC: reboot, desktop mode and WinSAT are unverified. |
 
 **Contents:** [Quick start](#quick-start) · [Usage](#part-1--usage) ·
@@ -34,6 +36,7 @@ benchlab-gui                      # opens the browser page
    password once ([prepare the machine first](#3-prepare-the-workers)).
 2. Drag the machine onto the board, then drag benchmarks onto its lane.
 3. Press **Trigger**. The results appear on the page and in `results/`.
+4. Open **History** to see earlier sessions, compare two of them, or download the CSVs.
 
 No machine to try it on? `selftest-*` and `hello-bench` also run on a
 [fake local worker](#7-dry-run-without-hardware).
@@ -190,6 +193,7 @@ hosts:
 | `--runs` | `3` | Passes per benchmark (columns Run1…RunN) |
 | `--cooldown` | `60` | Seconds to wait between passes |
 | `--skip-reboot` | off | Debug option: skip the sysprep reboot |
+| `--resume SESSION` | | Finish an interrupted session; see [below](#resume-after-a-power-cut). Replaces all the options above. |
 | `-n N` | off | Run N devices in parallel |
 
 Each device and benchmark pair goes through four steps. If a step fails, the later steps are
@@ -202,6 +206,28 @@ skipped with a reason.
 | `test_setup` | Install the suite unless it's already installed, record it in `benchlab/registry.json`, then run sysprep (`sysprep.sh` / `sysprep.ps1`), which reboots once. Wait for the new boot. |
 | `test_execute` | N passes with a cooldown between them. Copy **every log back**, even if a pass failed, then parse and write the CSV. |
 | `test_cleanup` | Delete the run logs. Uninstall the suite **only if** the next benchmark on that device uses a different suite (e.g. 3DMark stays installed between Fire Strike and Night Raid). |
+
+#### Resume after a power cut
+
+If the controller or a worker loses power, or you stop a run, the session folder keeps every
+result that was finished. Finish the rest with:
+
+```bash
+pytest -v --resume results/20261217-143331 -n 3      # -n = number of devices in that session
+```
+
+benchlab reads the session's plan and settings from its `session.yaml`, and works into the
+same folder:
+
+| A benchmark that… | On resume |
+|---|---|
+| has a result and was cleaned up | is skipped |
+| has a result, but its cleanup didn't run | only runs cleanup |
+| has no result (not started, interrupted or failed) | runs again from the start |
+
+`summary.csv` is then rebuilt from everything in the folder. In the GUI, an interrupted last
+session shows a banner with a **Resume** button, and every session in **History** that is
+missing results has one too.
 
 #### From the browser (GUI)
 
@@ -251,6 +277,26 @@ every metric, one column per machine. **New run** clears it for the next one.
 
 ![Results: the session folder, the reason for a failure, and the cross-machine summary table](docs/screenshots/results.png)
 
+**Step 5: history.** The **History** tab lists every session in `results/`, newest first, with
+its status: *Complete*, *Missing results* (something failed), *Interrupted* (power cut or
+crash) or *Stopped*. Open one to see:
+
+- every metric's average per machine, with a bar showing how it compares with the other
+  machines in that row;
+- how much the runs varied (`±CV%`). Over 3 % is marked ⚠ *noisy*: give it more runs or a
+  longer cooldown. Hover a value for all its runs, min, max and standard deviation;
+- the **devices** it ran on (model, OS, kernel, CPU, GPU, driver, RAM);
+- **Download summary.csv** and every machine's own CSV, and **Resume** if results are missing.
+
+![History: one session's results with in-cell bars and run-to-run variation, and the devices it ran on](docs/screenshots/history.png)
+
+**Compare with…** picks an earlier session. For every benchmark that ran on the same machine
+in both, you see before, now and the change: ▲ better, ▼ worse, or ≈ when the change is
+smaller than the runs' own variation (noise). Higher is better, except for metrics named like
+times (`time`, `ms`, `latency`), where lower is better.
+
+![Comparing two sessions: change per machine and metric, better and worse first](docs/screenshots/compare.png)
+
 **Themes.** *Black coffee* is the default. The picker in the top bar switches to another
 theme, and your browser remembers the choice.
 
@@ -270,11 +316,13 @@ Every run creates one session folder, and **each device gets its own folder**:
 
 ```
 results/20261216-174527/
-├── summary.csv                    all devices side by side (Avg per device)
+├── session.yaml                   what was asked: plan, runs, cooldown; status (for --resume)
+├── summary.csv                    all devices side by side (Avg per device), device rows first
 └── rpi/
     ├── controller.log             every command run on this device + its output
-    ├── sysinfo.txt                OS, CPU, RAM, GPU/driver, displays
-    ├── rpi_glmark2.csv            Metric, Run1, Run2, Run3, Avg
+    ├── sysinfo.txt                OS, CPU, RAM, GPU/driver, displays (full detail)
+    ├── device.json                the short version: Model, OS, Kernel, CPU, GPU, Driver, RAM
+    ├── rpi_glmark2.csv            Metric, Run1…RunN, Avg, Min, Max, StdDev, CV%
     └── glmark2/
         ├── run_logs/run1/         stdout.log + any file the benchmark wrote
         ├── artifacts/             suite files written elsewhere (e.g. 3DMark's Documents folder)
@@ -282,9 +330,24 @@ results/20261216-174527/
 ```
 
 ```csv
-Metric,Run1,Run2,Run3,Avg
-glmark2 Score,254.0,254.0,253.0,253.667
-build use-vbo=false FPS,346.0,353.0,353.0,350.667
+Metric,Run1,Run2,Run3,Avg,Min,Max,StdDev,CV%
+glmark2 Score,254.0,254.0,253.0,253.667,253.0,254.0,0.577,0.23
+build use-vbo=false FPS,346.0,353.0,353.0,350.667,346.0,353.0,4.041,1.15
+```
+
+`StdDev` is the sample standard deviation of the runs, and `CV%` is `StdDev / Avg` in percent:
+how much the runs disagree. Below about 1 % is very stable. A metric over 3 % is reported as
+*noisy* in `controller.log` and the GUI: the result is less trustworthy, so add runs or
+lengthen the cooldown. Both need at least 2 runs.
+
+`summary.csv` starts with one `device` row per fact, so every column says what it was
+measured on:
+
+```csv
+Benchmark,Metric,rpi,nuc
+device,Model,Raspberry Pi Zero 2 W Rev 1.0,Intel NUC8i5BEH
+device,GPU,vc4-drm v3d,Intel UHD Graphics 620
+glmark2,glmark2 Score,253.667,1890.0
 ```
 
 The logs are kept, so after a parser fix you can rebuild the CSVs without re-running. The old
@@ -318,7 +381,7 @@ same `BENCHLAB_INVENTORY` and `BENCHLAB_RESULTS`.
 
 | You have… | You write | Guide |
 |---|---|---|
-| A benchmark in a folder on the controller (a portable build, an installer, a script) | One entry in `catalogue.yaml`, no Python | [Route A](#route-a-a-benchmark-from-a-folder-on-the-controller-no-python) |
+| A benchmark in a folder on the controller (a portable build, an installer, a script) | The GUI's **+ New** form, or one entry in `inventory/benchmarks.yaml`. No Python. | [Route A](#route-a-a-benchmark-from-a-folder-on-the-controller-no-python) |
 | Another preset of a benchmark benchlab already knows | One entry in `catalogue.yaml` | [Route B](#route-b-a-new-variant-of-an-existing-suite) |
 | Something that needs logic: build from source, a package manager, special result files | One Python file | [Route C](#route-c-a-new-suite-in-python) |
 
@@ -338,6 +401,8 @@ developer guide.
 | Windows: `Permission denied (publickey)` | The key must be in `C:\ProgramData\ssh\administrators_authorized_keys`, and `icacls` on that file must list only Administrators and SYSTEM. Then run `Restart-Service sshd`. |
 | Windows: "desktop benchmarks need … logged in" | Autologon isn't working, or a different user is logged in. Fix autologon, or use run mode `console` for non-GUI benchmarks. |
 | Windows: "PowerShell script too long" | A suite's `run_command` is very long. Put the logic in a `.ps1` file and upload it in `init()`. |
+| `--resume …: no session.yaml` | Only sessions started by this version of benchlab can be resumed. Older ones show in History but without Resume. |
+| A metric is marked *noisy* | Its runs differ by more than 3 %. Close other programs on the worker, add `--runs`, or lengthen `--cooldown` so it cools down between passes. |
 | `benchmark source not found on the controller` | The `source:` of a `custom` benchmark is wrong. Relative paths start at the benchlab folder. `~` works. |
 | A `custom` benchmark is copied every time | Something in its folder changes on every run (e.g. a log file the benchmark writes next to itself). Make it write to its run folder (its working directory) instead. |
 | Windows: copying a big benchmark is very slow, and the log says "SFTP upload … failed" | Benchmark folders are sent over SFTP. Check that `C:\ProgramData\ssh\sshd_config` still has `Subsystem sftp sftp-server.exe`, then `Restart-Service sshd`. |
@@ -452,6 +517,28 @@ consecutive cases and later sessions reuse the copy. If it differs, the copy is 
 the install marker is deleted, which forces a reinstall. The fingerprint doesn't read file
 contents, so it stays instant even for multi-GB installers.
 
+**Resume.** At the start of a session the controller writes `session.yaml`: the per-host
+plan, runs, cooldown, order and skip-reboot, plus `status: running`. At the end it records
+`complete`, `incomplete` (a planned benchmark has no CSV) or `stopped`. A session still
+marked `running` with no process behind it was interrupted. `--resume` rebuilds the cases
+from that plan. A case's CSV means "measured", and `<host>/<bench>/.complete`, written at the
+end of cleanup, means "cleaned up". From those two, each case is skipped, cleanup-only, or run
+again. Skips carry the message `resume: …`, which the GUI shows as done rather than skipped.
+
+**Statistics.** `results.stats()` computes Avg, Min, Max, sample StdDev and CV% for every
+metric. `--runs 1` leaves the spread columns blank. The noise limit (`NOISY_CV`, 3 %) is a
+constant in `results.py`. The GUI's compare view treats a change smaller than the larger CV%
+of the two sessions as noise.
+
+**Device details.** `Worker.facts()` runs one short script (bash: `/proc`, `lscpu`, `lspci`,
+`/sys/class/drm`, `glxinfo` or the Mesa package; PowerShell: CIM classes) and keeps its
+`key=value` lines. A probe that is missing on a minimal system just leaves that fact out.
+
+**Your catalogue.** `benchmarks.catalogue()` merges the built-in `catalogue.yaml` with
+`inventory/benchmarks.yaml` (`BENCHLAB_LOCAL_CATALOGUE` overrides the path). The GUI form
+calls `save_local()`/`delete_local()`, which validate the entry by building it before writing,
+and replace the file atomically.
+
 **Log collection** runs in a `finally:` block, so failed runs bring their logs home too. Each run
 folder is tarred on the worker, copied in one transfer, and unpacked with `tarfile`'s
 `filter="data"` (no `..` or absolute paths). Collection problems are logged, never raised.
@@ -486,8 +573,9 @@ folder is tarred on the worker, copied in one transfer, and unpacked with `tarfi
 | PowerShell parse check + real execution of the Windows file operations | `tests/unit/test_windows.py` | `pwsh` (skipped if missing) |
 | Whole pipeline, serial and `-n 2`, failure path, per-host plans + events, a `custom` benchmark | `tests/integration/` | nothing |
 | `custom` suite: copy, skip-if-unchanged, install, run, uninstall, bad catalogue entries | `tests/unit/test_custom.py` | nothing |
-| GUI server: API, guards, parallel run, Stop | `tests/integration/test_gui.py` | nothing |
-| Windows worker on real Windows (console mode), incl. `hello-bench` and an SFTP upload | CI job `windows-e2e` | GitHub Actions |
+| GUI server: API, guards, parallel run, Stop, history, downloads, resume, the benchmark form | `tests/integration/test_gui.py` | nothing |
+| Resume after an interruption, statistics columns, device rows | `tests/integration/test_pipeline.py`, `tests/unit/test_results.py` | nothing |
+| Windows worker on real Windows (console mode), incl. `hello-bench`, an SFTP upload, device details and resume | CI job `windows-e2e` | GitHub Actions |
 | Real devices | `tests/test_benchmarks.py --hosts …` | workers |
 
 ### Roadmap / known limits
@@ -497,7 +585,11 @@ folder is tarred on the worker, copied in one transfer, and unpacked with `tarfi
 - `wayland` display mode for glmark2
 - Live progress in the text mode for `-n` runs (xdist hides `-s` output; the GUI and
   `controller.log` have it)
-- GUI: run against real workers; show past sessions
+- Run vkmark on a device with a Vulkan driver (e.g. a Raspberry Pi 4/5) and add its real log as
+  the parse-test sample
+- Unigine Heaven / Superposition: their command-line automation needs the paid Pro edition, so
+  there's no built-in suite. With a Pro licence, add one as a Route A benchmark.
+- 3DMark: needs a Professional licence for command-line use (sketch in `catalogue.yaml`)
 
 ---
 
@@ -550,7 +642,17 @@ one line.
 **A2. Run it by hand once** on one worker, and save its output. You need the output to write
 the parse rule in A4.
 
-**A3. Add an entry to `benchlab/benchmarks/catalogue.yaml`:**
+**A3. Describe it.** Either use the form in the GUI (**Benchmarks → + New**), or add an entry
+to `inventory/benchmarks.yaml` by hand. That file is *your* catalogue: it's gitignored, so a
+`git pull` never conflicts with it, and it's merged with the built-in
+`benchlab/benchmarks/catalogue.yaml` (a name may be in only one of the two). The form writes
+the same file.
+
+<p align="center"><img src="docs/screenshots/bench-form.png" width="560" alt="The New benchmark form: name, folder, Linux and Windows commands, the rule that reads the score, and a test against saved output"></p>
+
+The form checks the folder exists, and **Test** tries your rules on output you paste. Your own
+benchmarks have a dashed border and a ✎ button to edit or delete them. By hand, the entry
+looks like this:
 
 ```yaml
   - name: mybench                         # what you pick in the GUI / pass to --benchmarks
@@ -569,6 +671,8 @@ the parse rule in A4.
 ```
 
 That's all. `mybench` now appears in the GUI's benchmark list and works with `--benchmarks`.
+Entries you put in `benchlab/benchmarks/catalogue.yaml` instead work the same way, but that
+file belongs to the project (fine if you plan to contribute the benchmark).
 
 **A4. How the commands run.** Linux commands are **bash**, Windows commands are **PowerShell 5.1**.
 
@@ -804,12 +908,12 @@ benchlab/
 │   ├── planning.py        cases, ordering, uninstall look-ahead (pure)
 │   ├── parsers.py         Regex / Json / Xml / Multi parsers (pure)
 │   ├── collect.py         bring logs and artifacts home
-│   ├── results.py         CSV + summary
+│   ├── results.py         CSVs with statistics, summary, session.yaml (resume)
 │   ├── net.py             port_open(), ARP / find a host by MAC
 │   ├── events.py          progress as JSON lines (for the GUI)
 │   ├── gui/               benchlab-gui: server.py (stdlib HTTP) + static/ (HTML, CSS, JS)
 │   ├── remote/            base (interface), linux, windows, local (fake), onboarding
-│   └── benchmarks/        base, catalogue.yaml, custom (folder on the controller), glmark2, winsat, selftest
+│   └── benchmarks/        base, catalogue.yaml, custom (folder on the controller), glmark2, vkmark, winsat, selftest
 ├── tests/
 │   ├── conftest.py        pytest glue (read its docstring first)
 │   ├── test_benchmarks.py the four steps, run against real machines
@@ -822,7 +926,7 @@ benchlab/
 
 | I want to… | Change |
 |---|---|
-| Add a benchmark I have in a folder | `benchlab/benchmarks/catalogue.yaml` (`suite: custom`) |
+| Add a benchmark I have in a folder | the GUI's **+ New** form, or `inventory/benchmarks.yaml` (`suite: custom`) |
 | Add a variant of a benchmark | `benchlab/benchmarks/catalogue.yaml` |
 | Add a benchmark suite | `benchlab/benchmarks/<suite>.py` + catalogue + sample log + parse test |
 | Support another OS | `benchlab/remote/<os>.py` (a `Worker`), plus a branch in `get_worker()` |
@@ -857,5 +961,5 @@ and test for parser changes, and mention the hardware you verified on.
 ## License
 
 [MIT](LICENSE). benchlab doesn't include or redistribute any benchmark. Suites fetch them
-onto the workers at run time, and each keeps its own license: glmark2 is GPL-3.0, WinSAT is part
+onto the workers at run time, and each keeps its own license: glmark2 is GPL-3.0, vkmark is LGPL-2.1, WinSAT is part
 of Windows, and 3DMark needs its own (Professional) license for command-line use.

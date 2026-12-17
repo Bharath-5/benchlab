@@ -106,12 +106,15 @@ async function loadState() {
   const st = await api("/api/state");
   S.hosts = st.hosts;
   S.bench = Object.fromEntries(st.benchmarks.map((b) => [b.name, b]));
+  S.localEntries = st.local_entries || [];
+  S.localFile = st.local_catalogue;
   if (!$("#subnet").value) $("#subnet").value = st.subnet;
   S.lanes = S.lanes.filter((l) => hostByName(l.host));     // hosts removed elsewhere
   for (const l of S.lanes) l.items = l.items.filter((b) => S.bench[b]);
   renderHosts(); renderBench(); renderBoard();
   if (st.job) { await attachJob(); }
   refreshOnline();
+  checkInterrupted();
 }
 
 async function refreshOnline() {
@@ -258,9 +261,10 @@ function renderBench() {
   $("#bench-list").replaceChildren(...items.map((b) => {
     const opts = Object.entries(b.options || {}).filter(([, v]) => v !== null && v !== false && !(Array.isArray(v) && !v.length));
     const tip = `suite: ${b.suite}\nruns on: ${b.os.join(", ")}${opts.length ? "\noptions: " + opts.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ") : ""}`;
-    const chip = h("span", { class: "chip", draggable: "true", title: tip },
+    const chip = h("span", { class: `chip${b.local ? " local" : ""}`, draggable: "true", title: tip + (b.local ? "\n(yours: inventory/benchmarks.yaml)" : "") },
       h("span", { class: "os-mini" }, ...b.os.map((o) => h("i", { class: o }))),
       b.name,
+      b.local ? h("button", { class: "add-all", title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openBenchForm(b.name) }, "✎") : null,
       h("button", { class: "add-all", title: "Add to every lane that can run it", onclick: () => addToAll(b.name) }, "+all"));
     dragSource(chip, () => ({ type: "bench", bench: b.name }), "drag-bench");
     return chip;
@@ -521,7 +525,9 @@ function applyEvent(e) {
   const c = findCase(e);
   if (!host || !c) return;
   if (e.kind === "step") {
-    c.steps[e.step] = e.status === "start" ? "running" : e.status;
+    const earlier = e.status === "skipped" && (e.message || "").startsWith("resume: ");
+    c.steps[e.step] = e.status === "start" ? "running" : earlier ? "passed" : e.status;
+    if (earlier && e.step === "test_init") logLine(e, `${c.bench}: ${e.message.slice(8)}`, "ok");
     if (e.status === "start") host.now = `${c.bench}: ${STEP_LABEL[e.step]}`;
     if (e.status === "failed") {
       c.why = c.why || e.message || "";
@@ -716,6 +722,353 @@ function closeRun() {
   const pill = $("#status-pill"); pill.textContent = "Idle"; pill.className = "pill";
   $("#log").replaceChildren(h("p", { class: "hint" }, "Progress appears here when a run starts."));
   renderBoard(); renderHosts(); refreshOnline();
+  checkInterrupted();
+}
+
+// ------------------------------------------------------------ views: plan & run / history
+function showView(view) {
+  for (const t of document.querySelectorAll(".tab")) {
+    const on = t.dataset.view === view;
+    t.classList.toggle("active", on); t.setAttribute("aria-selected", on);
+  }
+  $("#view-plan").hidden = view !== "plan";
+  $("#view-history").hidden = view !== "history";
+  $("#activity").hidden = view !== "plan";
+  if (view === "history") loadSessions();
+}
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
+$("#refresh-sessions").addEventListener("click", () => loadSessions());
+
+const STATUS = {
+  complete: ["ok", "Complete"], incomplete: ["warn", "Missing results"], interrupted: ["bad", "Interrupted"],
+  stopped: ["bad", "Stopped"], running: ["running", "Running"], unknown: ["", "Unknown"],
+};
+function statusPill(st) { const [cls, label] = STATUS[st] || STATUS.unknown; return h("span", { class: `pill ${cls}` }, label); }
+
+const H = { sessions: [], open: null, detail: null, compare: null };
+
+async function loadSessions() {
+  try {
+    const r = await api("/api/sessions");
+    H.sessions = r.sessions;
+    $("#sessions-root").textContent = r.root;
+    renderSessions();
+    if (!H.open && H.sessions.length) openSession(H.sessions[0].name);
+    else if (H.open) openSession(H.open, true);
+  } catch (err) { toast(err.message, "bad"); }
+}
+
+function renderSessions() {
+  const list = $("#session-list");
+  if (!H.sessions.length) { list.replaceChildren(h("p", { class: "hint" }, "No sessions yet. Results of every run appear here.")); return; }
+  list.replaceChildren(...H.sessions.map((x) => h("button", {
+    class: `card session${x.name === H.open ? " selected" : ""}`, onclick: () => openSession(x.name),
+  },
+    h("div", { class: "grow" },
+      h("div", { class: "title" }, x.started || x.name),
+      h("div", { class: "sub" }, `${x.hosts.length} machine${x.hosts.length === 1 ? "" : "s"} · ${x.results}/${x.planned} done`)),
+    statusPill(x.status))));
+}
+
+async function openSession(name, keepCompare = false) {
+  H.open = name;
+  if (!keepCompare) H.compare = null;
+  renderSessions();
+  try {
+    H.detail = await api(`/api/session?name=${encodeURIComponent(name)}`);
+    if (H.compare) H.compare.detail = await api(`/api/session?name=${encodeURIComponent(H.compare.name)}`);
+    renderSession();
+  } catch (err) { toast(err.message, "bad"); }
+}
+
+const dl = (session, file) => `/api/download?session=${encodeURIComponent(session)}&file=${encodeURIComponent(file)}`;
+const num = (v) => (v === "" || v == null ? null : Number(v));
+const fmt = (v) => (v == null || Number.isNaN(v) ? "" : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(+v.toFixed(2)));
+// Metrics where a smaller number is better (time, latency); everything else: bigger is better.
+const lowerIsBetter = (metric) => /\b(time|ms|latency|frametime|seconds?)\b/i.test(metric);
+
+function renderSession() {
+  const d = H.detail;
+  const box = $("#session-detail");
+  const started = d.meta.started || H.sessions.find((x) => x.name === d.name)?.started || d.name;
+  const others = H.sessions.filter((x) => x.name !== d.name && x.results);
+  const compareSel = h("select", { "aria-label": "Compare with another session", onchange: async (e) => {
+    const name = e.target.value;
+    H.compare = name ? { name, detail: await api(`/api/session?name=${encodeURIComponent(name)}`) } : null;
+    renderSession();
+  } }, h("option", { value: "" }, "Compare with…"), ...others.map((x) => h("option", { value: x.name, selected: H.compare && H.compare.name === x.name }, x.started || x.name)));
+
+  const head = h("div", { class: "results-head" },
+    h("h3", {}, started), statusPill(d.status),
+    h("code", { title: "Results folder" }, d.path),
+    h("button", { class: "btn ghost small", onclick: () => navigator.clipboard.writeText(d.path).then(() => toast("Path copied.")) }, "Copy path"),
+    h("span", { class: "spacer" }),
+    d.resumable ? h("button", { class: "btn primary", onclick: () => resumeSession(d.name) }, "Resume") : null,
+    d.files.includes("summary.csv") ? h("a", { class: "btn", href: dl(d.name, "summary.csv"), download: "" }, "Download summary.csv") : null,
+    others.length ? compareSel : null);
+  const parts = [head];
+  const m = d.meta;
+  if (m.runs) parts.push(h("p", { class: "muted small" }, `${m.runs} run${m.runs > 1 ? "s" : ""} per benchmark · cooldown ${m.cooldown}s${m.skip_reboot ? " · reboots skipped" : ""}${m.resumed ? ` · resumed ${m.resumed.length}×` : ""}`));
+  const pend = Object.entries(d.pending || {});
+  if (pend.length) {
+    parts.push(h("div", { class: "notice" },
+      h("b", {}, "No result yet: "),
+      ...pend.map(([host, b], i) => h("span", {}, i ? " · " : "", h("b", {}, host), ` ${b.join(", ")}`)),
+      d.resumable ? h("span", { class: "muted" }, ". Resume runs only these.") : null));
+  }
+  parts.push(H.compare ? compareTable(d, H.compare) : resultsTable(d));
+  parts.push(deviceTable(d));
+  const csvs = d.files.filter((f) => f !== "summary.csv");
+  if (csvs.length) parts.push(h("p", { class: "small muted files" }, "Per machine (all runs + statistics): ",
+    ...csvs.map((f, i) => h("span", {}, i ? " · " : "", h("a", { href: dl(d.name, f), download: "" }, f.split("/")[1])))));
+  box.replaceChildren(h("div", { class: "session-card" }, ...parts));
+}
+
+function resultRows(d) {
+  const rows = (d.summary || []).slice(1).filter((r) => r[0] !== "device");
+  return { hosts: (d.summary[0] || []).slice(2), rows };
+}
+
+function resultsTable(d) {
+  const { hosts, rows } = resultRows(d);
+  if (!rows.length) return h("p", { class: "muted" }, "No results in this session.");
+  return h("table", { class: "summary bars" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Benchmark"), h("th", {}, "Metric"), ...hosts.map((x) => h("th", { class: "num" }, x)))),
+    h("tbody", {}, ...rows.map(([bench, metric, ...vals]) => {
+      const nums = vals.map(num);
+      const max = Math.max(...nums.filter((v) => v != null).map(Math.abs), 0);
+      return h("tr", {}, h("td", {}, bench), h("td", {}, metric), ...hosts.map((host, i) => {
+        const v = nums[i];
+        if (v == null) return h("td", { class: "num muted" }, "–");
+        const st = (d.stats[bench] && d.stats[bench][metric] && d.stats[bench][metric][host]) || {};
+        const cv = num(st["CV%"]);
+        const noisy = cv != null && cv > d.noisy_cv;
+        const tip = `${host} · ${bench} · ${metric}\nruns: ${(st.runs || []).join(", ")}\nmin ${st.Min ?? ""} · max ${st.Max ?? ""} · std-dev ${st.StdDev || "–"} · CV ${cv == null ? "–" : cv + "%"}`;
+        return h("td", { class: "num", title: tip },
+          h("span", { class: "val" }, fmt(v),
+            cv != null ? h("span", { class: `cv${noisy ? " noisy" : ""}`, title: noisy ? `Noisy: runs vary ±${cv}% (over ${d.noisy_cv}%)` : `Runs vary ±${cv}%` }, `${noisy ? "⚠ " : ""}±${cv}%`) : null),
+          h("span", { class: "cellbar", "aria-hidden": "true" }, h("i", { style: `width:${max ? (Math.abs(v) / max) * 100 : 0}%` })));
+      }));
+    })));
+}
+
+function compareTable(d, cmp) {
+  const a = resultRows(cmp.detail), b = resultRows(d);
+  const old = {};
+  for (const [bench, metric, ...vals] of a.rows) a.hosts.forEach((host, i) => { old[`${bench}\u0000${metric}\u0000${host}`] = num(vals[i]); });
+  const rows = [];
+  for (const [bench, metric, ...vals] of b.rows) {
+    b.hosts.forEach((host, i) => {
+      const was = old[`${bench}\u0000${metric}\u0000${host}`], now = num(vals[i]);
+      if (was == null || now == null || was === 0) return;
+      const delta = ((now - was) / Math.abs(was)) * 100;
+      const cvs = [d, cmp.detail].map((x) => num(x.stats[bench]?.[metric]?.[host]?.["CV%"]) || 0);
+      const noise = Math.max(...cvs);
+      const better = lowerIsBetter(metric) ? delta < 0 : delta > 0;
+      rows.push({ bench, metric, host, was, now, delta, noise, better, within: Math.abs(delta) <= noise });
+    });
+  }
+  const label = H.sessions.find((x) => x.name === cmp.name)?.started || cmp.name;
+  if (!rows.length) return h("p", { class: "muted" }, `Nothing in common with ${label}: no benchmark ran on the same machine in both.`);
+  rows.sort((x, y) => (x.within - y.within) || (x.better - y.better) || Math.abs(y.delta) - Math.abs(x.delta));
+  const span = Math.max(...rows.map((r) => Math.abs(r.delta)), 1);
+  const worse = rows.filter((r) => !r.within && !r.better).length, improved = rows.filter((r) => !r.within && r.better).length;
+  return h("div", {},
+    h("p", { class: "small" }, `Compared with ${label}: `, h("b", { class: "bad-text" }, `${worse} worse`), " · ", h("b", { class: "ok-text" }, `${improved} better`), ` · ${rows.length - worse - improved} within run-to-run noise. Higher is better, except for times.`),
+    h("table", { class: "summary compare" },
+      h("thead", {}, h("tr", {}, ...["Machine", "Benchmark", "Metric"].map((x) => h("th", {}, x)), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "Now"), h("th", { class: "num" }, "Change"), h("th", {}, ""))),
+      h("tbody", {}, ...rows.map((r) => {
+        const kind = r.within ? "same" : r.better ? "better" : "worse";
+        const sign = r.delta > 0 ? "+" : "";
+        const tip = r.within ? `Within noise: the runs themselves vary up to ±${r.noise}%` : r.better ? "Better" : "Worse";
+        return h("tr", { class: kind, title: tip },
+          h("td", {}, r.host), h("td", {}, r.bench), h("td", {}, r.metric),
+          h("td", { class: "num" }, fmt(r.was)), h("td", { class: "num" }, fmt(r.now)),
+          h("td", { class: `num delta ${kind}` }, `${r.within ? "≈ " : r.better ? "▲ " : "▼ "}${sign}${r.delta.toFixed(1)}%`),
+          h("td", { class: "divbar", "aria-hidden": "true" }, h("span", { class: "axis" }),
+            h("i", { class: kind, style: `${r.delta < 0 ? "right:50%" : "left:50%"};width:${(Math.abs(r.delta) / span) * 50}%` })));
+      }))));
+}
+
+function deviceTable(d) {
+  const hosts = Object.keys(d.devices).filter((x) => Object.keys(d.devices[x]).length);
+  if (!hosts.length) return h("span");
+  const facts = ["Model", "OS", "Kernel", "CPU", "GPU", "Driver", "RAM"].filter((f) => hosts.some((x) => d.devices[x][f]));
+  return h("details", { class: "devices", open: true }, h("summary", {}, "Devices"),
+    h("table", { class: "summary" },
+      h("thead", {}, h("tr", {}, h("th", {}, ""), ...hosts.map((x) => h("th", {}, x)))),
+      h("tbody", {}, ...facts.map((f) => h("tr", {}, h("td", { class: "muted" }, f), ...hosts.map((x) => h("td", { class: "wrap" }, d.devices[x][f] || "")))))));
+}
+
+async function resumeSession(name) {
+  const d = H.detail && H.detail.name === name ? H.detail : await api(`/api/session?name=${encodeURIComponent(name)}`);
+  const body = h("div", {},
+    h("p", {}, "These benchmarks have no result yet and run again, into the same session folder:"),
+    h("ul", {}, ...Object.entries(d.pending).map(([host, b]) => h("li", {}, h("b", {}, host), ": ", b.join(" → ")))),
+    h("p", {}, "Benchmarks that already have a result are not measured again. The session's own settings are used."));
+  if (!(await confirmDialog("Resume this session?", body, "Resume"))) return;
+  try {
+    await api("/api/resume", { session: name });
+    showView("plan");
+    S.job = null; S.since = 0;
+    $("#log").replaceChildren();
+    $("#resume-banner").hidden = true;
+    await attachJob(true);
+  } catch (err) { toast(err.message, "bad"); }
+}
+
+// After a power cut: offer to finish the last session.
+async function checkInterrupted() {
+  if (S.job) return;
+  try {
+    const r = await api("/api/sessions");
+    H.sessions = r.sessions;
+    const last = r.sessions[0];
+    const banner = $("#resume-banner");
+    if (!last || last.status !== "interrupted" || !last.resumable || localStorage.getItem("benchlab.banner") === last.name) { banner.hidden = true; return; }
+    banner.replaceChildren(
+      h("span", {}, h("b", {}, "The last session was interrupted"), ` (${last.started}): ${last.planned - last.results} of ${last.planned} benchmarks have no result.`),
+      h("span", { class: "spacer" }),
+      h("button", { class: "btn primary small", onclick: () => resumeSession(last.name) }, "Resume"),
+      h("button", { class: "btn ghost small", onclick: () => { showView("history"); openSession(last.name); } }, "Show"),
+      h("button", { class: "btn ghost small", onclick: () => { localStorage.setItem("benchlab.banner", last.name); banner.hidden = true; } }, "Dismiss"));
+    banner.hidden = false;
+  } catch { /* history is optional */ }
+}
+
+// ------------------------------------------------------------ your own benchmark (form)
+let editing = null;          // name of the benchmark being edited, or null for a new one
+const FORM_OPTIONS = new Set(["source", "package", "linux", "windows", "parser", "run_timeout"]);
+
+function ruleRow(rule = {}) {
+  const row = h("div", { class: "rule" },
+    h("input", { class: "metric", placeholder: "Metric name, e.g. Score", spellcheck: "false", value: rule.metric || "" }),
+    h("input", { class: "pattern", placeholder: "Score:\\s*(?P<v>[\\d.]+)", spellcheck: "false", value: rule.pattern || "" }),
+    h("button", { class: "icon-btn del", type: "button", title: "Remove", onclick: () => { row.remove(); if (!$("#bf-rules").children.length) $("#bf-rules").append(ruleRow()); } }, "×"));
+  return row;
+}
+
+function formParser() {
+  const regex = [];
+  for (const row of $("#bf-rules").children) {
+    const metric = row.querySelector(".metric").value.trim(), pattern = row.querySelector(".pattern").value.trim();
+    if (!metric && !pattern) continue;
+    const groups = [...pattern.matchAll(/\(\?P<(\w+)>/g)].map((x) => x[1]);
+    if (!groups.length) throw new Error(`"${pattern}": put the number in a named group, e.g. (?P<v>[\\d.]+)`);
+    regex.push({ pattern, metrics: { [metric || groups[groups.length - 1]]: groups[groups.length - 1] } });
+  }
+  if (!regex.length) throw new Error("Add at least one number to read from the output.");
+  return { regex };
+}
+
+function formEntry() {
+  const name = $("#bf-name").value.trim();
+  const options = { source: $("#bf-source").value.trim() };
+  const pkg = $("#bf-package").value.trim();
+  if (pkg) options.package = pkg;
+  for (const box of document.querySelectorAll("#bench-form .osbox")) {
+    if (!box.querySelector("[data-enable]").checked) continue;
+    const cmds = {};
+    for (const inp of box.querySelectorAll("[data-cmd]")) if (inp.value.trim()) cmds[inp.dataset.cmd] = inp.value.trim();
+    options[box.dataset.os] = cmds;
+  }
+  options.parser = formParser();
+  const t = parseInt($("#bf-timeout").value, 10);
+  if (t && t !== 1800) options.run_timeout = t;
+  return { name, suite: "custom", options };
+}
+
+function syncOsBoxes() {
+  for (const box of document.querySelectorAll("#bench-form .osbox")) {
+    const on = box.querySelector("[data-enable]").checked;
+    box.classList.toggle("off", !on);
+    box.querySelectorAll("[data-cmd]").forEach((i) => { i.disabled = !on; });
+  }
+}
+document.querySelectorAll("#bench-form [data-enable]").forEach((c) => c.addEventListener("change", syncOsBoxes));
+
+function openBenchForm(name = null) {
+  editing = name;
+  const entry = name ? S.localEntries.find((e) => e.name === name) : null;
+  const o = (entry && entry.options) || {};
+  const fits = !entry || (entry.suite === "custom" && Object.keys(o).every((k) => FORM_OPTIONS.has(k)) &&
+    Object.keys(o.parser || {}).every((k) => k === "regex") && (o.parser.regex || []).every((r) => Object.keys(r.metrics || {}).length === 1));
+  $("#bench-title").textContent = name ? `Edit ${name}` : "New benchmark";
+  $("#bench-error").hidden = true;
+  $("#bf-delete").hidden = !name;
+  $("#bench-submit").disabled = !fits;
+  if (!fits) { $("#bench-error").textContent = `${name} uses options this form can't show. Edit it in ${S.localFile} instead, or delete it here.`; $("#bench-error").hidden = false; }
+  $("#bf-name").value = name || "";
+  $("#bf-package").value = o.package || "";
+  $("#bf-source").value = o.source || "";
+  $("#bf-source-info").textContent = "";
+  $("#bf-timeout").value = o.run_timeout || 1800;
+  for (const box of document.querySelectorAll("#bench-form .osbox")) {
+    const cmds = o[box.dataset.os];
+    box.querySelector("[data-enable]").checked = entry ? !!(cmds && cmds.run) : true;
+    box.querySelectorAll("[data-cmd]").forEach((i) => { i.value = (cmds && cmds[i.dataset.cmd]) || ""; });
+  }
+  syncOsBoxes();
+  const rules = ((o.parser && o.parser.regex) || []).map((r) => { const [metric] = Object.keys(r.metrics || {}); return { metric, pattern: r.pattern }; });
+  $("#bf-rules").replaceChildren(...(rules.length ? rules : [{}]).map(ruleRow));
+  $("#bf-sample").value = ""; $("#bf-test-result").textContent = "";
+  $("#bench-dialog").showModal();
+  $("#bf-name").focus();
+}
+$("#new-bench").addEventListener("click", () => openBenchForm());
+$("#bf-add-rule").addEventListener("click", () => $("#bf-rules").append(ruleRow()));
+
+$("#bf-check").addEventListener("click", async () => {
+  const info = $("#bf-source-info");
+  try {
+    const r = await api("/api/benchmarks/source", { path: $("#bf-source").value });
+    info.className = `small ${r.exists ? "ok-text" : "bad-text"}`;
+    info.textContent = !r.exists ? `Not found: ${r.path}` : r.is_dir
+      ? `✓ Folder · ${r.files} file${r.files === 1 ? "" : "s"} · ${r.mb} MB: ${r.names.join(", ")}${r.files > r.names.length ? ", …" : ""}`
+      : `✓ File · ${r.mb} MB`;
+  } catch (err) { info.className = "small bad-text"; info.textContent = err.message; }
+});
+
+$("#bf-test").addEventListener("click", async () => {
+  const out = $("#bf-test-result");
+  try {
+    const r = await api("/api/benchmarks/test", { parser: formParser(), sample: $("#bf-sample").value });
+    const m = Object.entries(r.metrics);
+    out.className = `small ${m.length ? "ok-text" : "bad-text"}`;
+    out.textContent = m.length ? `✓ ${m.map(([k, v]) => `${k} = ${v}`).join(" · ")}` : "No number found: a pass with this output would fail.";
+  } catch (err) { out.className = "small bad-text"; out.textContent = err.message; }
+});
+
+$("#bench-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#bench-error");
+  err.hidden = true;
+  try {
+    const entry = formEntry();
+    const r = await api("/api/benchmarks", { entry, replace: editing });
+    $("#bench-dialog").close();
+    toast(`${r.saved} saved to ${r.file}. Drag it onto a lane.`, "ok");
+    await reloadBench();
+  } catch (x) { err.textContent = x.message; err.hidden = false; }
+});
+
+$("#bf-delete").addEventListener("click", async () => {
+  if (!editing) return;
+  if (!(await confirmDialog(`Delete ${editing}?`, h("p", {}, `It is removed from ${S.localFile}. Your files on this computer are not touched.`), "Delete"))) return;
+  try {
+    await api("/api/benchmarks/delete", { name: editing });
+    $("#bench-dialog").close();
+    toast(`${editing} deleted.`);
+    await reloadBench();
+  } catch (x) { toast(x.message, "bad"); }
+});
+
+async function reloadBench() {
+  const st = await api("/api/state");
+  S.bench = Object.fromEntries(st.benchmarks.map((b) => [b.name, b]));
+  S.localEntries = st.local_entries || [];
+  for (const l of S.lanes) l.items = l.items.filter((b) => S.bench[b]);
+  save(); renderBench(); if (!S.job) renderBoard();
 }
 
 // ------------------------------------------------------------ activity log

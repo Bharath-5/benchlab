@@ -12,7 +12,7 @@ import pytest
 
 from benchlab import planning
 from benchlab.collect import collect_execution
-from benchlab.results import write_csv
+from benchlab.results import NOISY_CV, complete_marker, noisy_metrics, write_csv
 
 pytestmark = pytest.mark.hardware
 
@@ -77,8 +77,11 @@ class TestBenchmark:
 
         csv_path = write_csv(host_dir / f"{host}_{bench.name}.csv", parsed)
         say(f"execute: wrote {csv_path}")
+        for metric, cv in noisy_metrics(csv_path):
+            say(f"execute: noisy: {metric} varies {cv:.1f}% between runs "
+                f"(over {NOISY_CV:g}%; consider more runs or a longer cooldown)")
 
-    def test_cleanup(self, case, worker, next_benchmark, say):
+    def test_cleanup(self, case, worker, next_benchmark, say, session_dir):
         """Remove run logs on the worker; uninstall only if the next benchmark's suite differs."""
         bench = case.bench
         worker.remove(bench.runs_dir(worker))
@@ -89,3 +92,7 @@ class TestBenchmark:
                 else f"cleanup: suite {bench.suite} was not installed; removed leftovers")
         else:
             say(f"cleanup: keeping suite {bench.suite} - next is {next_benchmark.name}")
+        if case.failed_step is None:        # measured and cleaned up: --resume skips it
+            marker = complete_marker(session_dir, case.host.hostname, bench.name)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()

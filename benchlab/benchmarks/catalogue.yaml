@@ -16,6 +16,15 @@ benchmarks:
     options:
       scenes: [shading]
 
+# Vulkan (Linux). Needs a Vulkan driver: not on a Raspberry Pi Zero 2 W / Pi 3.
+  - name: vkmark                   # full default scene list
+    suite: vkmark
+
+  - name: vkmark-vertex            # same suite -> no rebuild between these two
+    suite: vkmark
+    options:
+      scenes: [vertex]
+
 # Windows: WinSAT is built into Windows 10/11 (needs display: desktop on the host).
   - name: winsat
     suite: winsat

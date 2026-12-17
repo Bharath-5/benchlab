@@ -18,9 +18,11 @@ from pathlib import Path
 
 from benchlab.inventory import Host
 from benchlab.remote.base import CmdResult, RemoteError, Worker
+from benchlab.remote.linux import LINUX_FACTS
 
 
 class LocalWorker(Worker):
+    _FACTS_SCRIPT = LINUX_FACTS               # describes the controller itself
     def __init__(self, host: Host):
         super().__init__(host)
         default = Path(tempfile.gettempdir()) / "benchlab-local" / host.hostname
@@ -106,6 +108,10 @@ class LocalWorker(Worker):
 
     def system_logs(self, since: float) -> dict[str, str]:
         return {"journal.log": f"(local worker: no system log; window started {since:.0f})\n"}
+
+    def facts(self) -> dict[str, str]:
+        """extra.facts in the inventory wins (demos, screenshots); else the controller's own."""
+        return dict(self.host.extra.get("facts") or {}) or super().facts()
 
     def sysinfo(self) -> str:
         return f"local worker {self.host.hostname}\n" + self.run("uname -a", check=False).stdout

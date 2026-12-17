@@ -113,8 +113,12 @@ class Custom(Benchmark):
 
     # --- paths ---------------------------------------------------------------
     def source_path(self) -> Path:
+        return self.resolve_source(self.source)
+
+    @staticmethod
+    def resolve_source(source: str) -> Path:
         """`source` on the controller; relative paths are relative to the benchlab folder."""
-        p = Path(self.source).expanduser()
+        p = Path(source).expanduser()
         return p if p.is_absolute() else PROJECT_ROOT / p
 
     def src_dir(self, w: Worker) -> str:

@@ -121,7 +121,21 @@ exit $code
 """
 
 
+# Device facts for the summary (key=value lines).
+WINDOWS_FACTS = """$os = Get-CimInstance Win32_OperatingSystem
+$cs = Get-CimInstance Win32_ComputerSystem
+$gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Remote' } | Select-Object -First 1
+'Model=' + $cs.Manufacturer + ' ' + $cs.Model
+'OS=' + $os.Caption + ' ' + $os.Version
+'Kernel=' + $os.BuildNumber
+'CPU=' + (Get-CimInstance Win32_Processor | Select-Object -First 1).Name + ' (' + $cs.NumberOfLogicalProcessors + ' threads)'
+if ($gpu) { 'GPU=' + $gpu.Name; 'Driver=' + $gpu.DriverVersion }
+'RAM=' + [int][Math]::Round($cs.TotalPhysicalMemory / 1GB) + ' GB'
+"""
+
+
 class WindowsWorker(Worker):
+    _FACTS_SCRIPT = WINDOWS_FACTS
     def __init__(self, host: Host, key: Path = CONTROLLER_KEY, *, poll: float = 5):
         super().__init__(host)
         self.key = key

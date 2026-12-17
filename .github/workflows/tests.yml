@@ -10,8 +10,8 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e .
@@ -22,8 +22,8 @@ jobs:
   windows-e2e:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install -e .
@@ -56,6 +56,15 @@ jobs:
         run: >
           pytest tests/test_benchmarks.py -v --hosts winci
           --benchmarks hello-bench --runs 2 --cooldown 0 --skip-reboot
+
+      - name: Device details are read on real Windows, and resume skips finished work
+        shell: bash
+        run: |
+          s=$(ls -d results/*/ | tail -1)
+          cat "$s/winci/device.json"
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); assert d.get('OS') and d.get('CPU') and d.get('RAM'), d" "$s/winci/device.json"
+          pytest tests/test_benchmarks.py -q --resume "$s" | tee resume.log
+          grep -q "4 skipped" resume.log
 
       - name: Large uploads go over SFTP and arrive intact
         shell: python
@@ -91,7 +100,7 @@ jobs:
         shell: bash
         run: find results -type f | sort && cat results/*/winci/*.csv
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: windows-e2e-results

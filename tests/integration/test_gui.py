@@ -21,7 +21,8 @@ def gui(tmp_path):
     inv.write_text(yaml.safe_dump({"hosts": [
         {"hostname": h, "ip": "127.0.0.1", "os": "local", "extra": {"workdir": str(tmp_path / h)}}
         for h in HOSTS]}))
-    env = {**os.environ, "BENCHLAB_INVENTORY": str(inv), "BENCHLAB_RESULTS": str(tmp_path / "results")}
+    env = {**os.environ, "BENCHLAB_INVENTORY": str(inv), "BENCHLAB_RESULTS": str(tmp_path / "results"),
+           "BENCHLAB_LOCAL_CATALOGUE": str(tmp_path / "benchmarks.yaml")}
     p = subprocess.Popen([sys.executable, "-m", "benchlab.gui.server", "--port", "0", "--no-browser"],
                          env=env, stdout=subprocess.PIPE, text=True)
     url = re.search(r"http://\S+/", p.stdout.readline()).group(0)
@@ -114,3 +115,63 @@ def test_stop_ends_every_process(gui):
     time.sleep(0.5)
     alive = [p for p in pids if os.path.exists(f"/proc/{p}")] if sys.platform == "linux" else []
     assert alive == [], f"processes survived Stop: {alive}"
+
+
+def test_history_compare_data_download_and_resume(gui):
+    url, tmp = gui
+    plan = {"dev1": ["selftest-a"], "dev2": ["selftest-b", "selftest-a"]}
+    call(url, "/api/run", {"plan": plan, "runs": 2, "cooldown": 0, "skip_reboot": True})
+    wait_done(url)
+    _, hist = call(url, "/api/sessions")
+    [s] = hist["sessions"]
+    assert s["status"] == "complete" and s["results"] == 3 == s["planned"] and not s["resumable"]
+    _, d = call(url, f"/api/session?name={s['name']}")
+    assert d["stats"]["selftest-a"]["Score"]["dev1"]["CV%"] == "0.7"
+    assert d["stats"]["selftest-a"]["Score"]["dev1"]["runs"] == ["101.0", "102.0"]
+    assert set(d["devices"]) == {"dev1", "dev2"} and d["devices"]["dev1"].get("Kernel")
+    assert "summary.csv" in d["files"] and "dev2/dev2_selftest-b.csv" in d["files"]
+
+    with urllib.request.urlopen(f"{url}api/download?session={s['name']}&file=summary.csv") as r:
+        assert r.headers["Content-Disposition"] == 'attachment; filename="summary.csv"'
+        assert r.read().startswith(b"Benchmark,Metric,dev1,dev2")
+    for bad in ("../hosts.yaml", "dev1/sysinfo.txt", "/etc/passwd"):
+        assert call(url, f"/api/download?session={s['name']}&file={bad}")[0] == 404
+    assert call(url, "/api/session?name=..")[0] == 404
+
+    # A power cut: the session never finished and one result is missing -> resume it.
+    sess = tmp / "results" / s["name"]
+    meta = yaml.safe_load((sess / "session.yaml").read_text())
+    (sess / "session.yaml").write_text(yaml.safe_dump({**meta, "status": "running"}))
+    (sess / "dev2" / "dev2_selftest-a.csv").unlink()
+    _, hist = call(url, "/api/sessions")
+    assert hist["sessions"][0]["status"] == "interrupted" and hist["sessions"][0]["resumable"]
+    status, r = call(url, "/api/resume", {"session": s["name"]})
+    assert status == 200 and r["pending"] == {"dev2": ["selftest-a"]}
+    st = wait_done(url)
+    assert st["exitcode"] == 0
+    assert any(e.get("message", "").startswith("resume: ") for e in st["events"])
+    assert yaml.safe_load((sess / "session.yaml").read_text())["status"] == "complete"
+    assert "nothing to resume" in call(url, "/api/resume", {"session": s["name"]})[1]["error"]
+
+
+def test_your_own_benchmark_form_endpoints(gui):
+    url, tmp = gui
+    entry = {"name": "mine", "suite": "custom", "options": {
+        "source": "examples/hello-bench", "linux": {"install": "sh install.sh", "run": '"$BENCH_PREFIX/bench.sh" 2000'},
+        "parser": {"regex": [{"pattern": r"^Score:\s*(?P<v>\d+)", "metrics": {"Score": "v"}}]}}}
+    assert call(url, "/api/benchmarks/source", {"path": "examples/hello-bench"})[1]["files"] == 5
+    assert call(url, "/api/benchmarks/source", {"path": "/no/such/dir"})[1]["exists"] is False
+    assert call(url, "/api/benchmarks/test", {"parser": entry["options"]["parser"], "sample": "Score: 7\n"})[1] == {"metrics": {"Score": 7.0}}
+    assert "parser" in call(url, "/api/benchmarks/test", {"parser": {"regex": [{"pattern": "(", "metrics": {"a": "b"}}]}})[1]["error"]
+    assert call(url, "/api/benchmarks", {"entry": entry})[0] == 200
+    assert "already exists" in call(url, "/api/benchmarks", {"entry": entry})[1]["error"]
+    _, st = call(url, "/api/state")
+    assert {"name": "mine", "local": True} .items() <= next(b for b in st["benchmarks"] if b["name"] == "mine").items()
+    assert (tmp / "benchmarks.yaml").exists()
+
+    call(url, "/api/run", {"plan": {"dev1": ["mine"]}, "runs": 1, "cooldown": 0, "skip_reboot": True})
+    st = wait_done(url)
+    assert st["exitcode"] == 0 and st["summary"][-1][:2] == ["mine", "Score"]
+
+    assert call(url, "/api/benchmarks/delete", {"name": "mine"})[0] == 200
+    assert call(url, "/api/benchmarks/delete", {"name": "glmark2"})[0] == 404

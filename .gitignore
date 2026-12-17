@@ -10,6 +10,8 @@ dist/
 inventory/hosts.yaml
 inventory/hosts.lock
 inventory/hosts.tmp
+inventory/benchmarks.yaml
+inventory/benchmarks.tmp
 inventory/controller_key*
 
 # benchmark output
