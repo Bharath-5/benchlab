@@ -13,7 +13,7 @@ from benchlab.inventory import Host
 from benchlab.remote.base import CmdResult, source_digest
 from benchlab.remote.local import LocalWorker
 from benchlab.remote.windows import SFTP_MIN_BYTES, sftp_path
-from tests.unit.test_windows import FakeWindows
+from test_windows import FakeWindows  # same folder (pytest puts it on sys.path)
 
 PARSER = {"regex": [{"pattern": r"^Score:\s*(?P<v>\d+)", "metrics": {"Score": "v"}}]}
 
