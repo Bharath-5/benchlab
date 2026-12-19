@@ -23,7 +23,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
 from benchlab import inventory
-from benchlab.inventory import Host
+from benchlab.inventory import NAME, Host, safe_name
 from benchlab.net import mac_for_ip, port_open
 
 console = Console()
@@ -122,7 +122,7 @@ def onboard(found: Found) -> Host | None:
         display = Prompt.ask("  Run benchmarks in (desktop = logged-in session, needs autologon; "
                              "console = SSH session, no GUI)", choices=["desktop", "console"],
                              default="desktop")
-    host = Host(hostname=short_name(found.hostname), ip=found.ip, os=os_, user=user,
+    host = Host(hostname=safe_name(short_name(found.hostname)), ip=found.ip, os=os_, user=user,
                 display=display, mac=found.mac)
     sudoers = os_ == "linux" and Confirm.ask(
         "  Install passwordless-sudo drop-in for this user (needed for reboot/package install)?",
@@ -132,7 +132,10 @@ def onboard(found: Found) -> Host | None:
     except Exception as e:  # noqa: BLE001 - report and let user continue
         console.print(f"  [red]Onboarding failed:[/] {e}")
         return None
-    host.hostname = Prompt.ask("  Name for this worker", default=remote_hostname(host) or found.ip)
+    default = safe_name(remote_hostname(host) or found.ip)
+    while not NAME.match(name := Prompt.ask("  Name for this worker", default=default)):
+        console.print("  [red]Use letters, digits, . _ - only (it becomes a folder name).[/]")
+    host.hostname = name
     if not host.mac:
         console.print("  [yellow]MAC unknown (host behind a router?): if its IP changes, "
                       "update hosts.yaml by hand.[/]")

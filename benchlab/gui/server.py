@@ -8,16 +8,21 @@ is the same pytest command as the text mode, with one benchmark list per host (-
 one process per host (-n). Progress comes back through benchlab/events.py.
 
 The server listens on 127.0.0.1 only, and refuses requests whose Host or Origin header is not
-this server (DNS rebinding, cross-site POSTs). Passwords typed into the page are used for
-onboarding and never stored, exactly as in `benchlab-discover`.
+this server (DNS rebinding, cross-site POSTs, other pages on localhost). It also needs a key
+that changes every time it starts: the link it prints and opens carries it (?token=...), and
+the page keeps it in a cookie. So other users and programs on this computer, which can reach
+127.0.0.1 too, can't drive it (it runs commands on every worker). Passwords typed into the
+page are used for onboarding and never stored, exactly as in `benchlab-discover`.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hmac
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -28,14 +33,15 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import yaml
 
 from benchlab import benchmarks, events, inventory, planning, results
-from benchlab.inventory import PROJECT_ROOT, Host
+from benchlab.inventory import NAME, PROJECT_ROOT, Host, safe_name
 from benchlab.net import port_open
 
 STATIC = Path(__file__).with_name("static")
@@ -43,6 +49,10 @@ STEPS_FILE = PROJECT_ROOT / "tests" / "test_benchmarks.py"
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 LOCAL_NAMES = {"127.0.0.1", "localhost", "[::1]"}
+SIGN_IN_PAGE = b"""<!doctype html><meta charset="utf-8"><title>benchlab</title>
+<body style="font:16px system-ui;max-width:36em;margin:4em auto;padding:0 1em">
+<h1>benchlab</h1><p>This page needs the link <code>benchlab-gui</code> printed in its terminal
+(it ends in <code>?token=...</code>). The key changes each time the GUI starts.</p></body>"""
 
 
 SESSION_NAME = re.compile(r"^\w[\w.-]*$")      # a folder name: no "..", no "/"
@@ -134,7 +144,9 @@ def read_summary(path: str | None) -> list[list[str]]:
 class App:
     """State shared by all requests: the current job and a scan lock."""
 
-    def __init__(self):
+    def __init__(self, token: str | None = None):
+        self.token = token or secrets.token_urlsafe(32)
+        self.cookie = "benchlab"                 # made per-port by make_server
         self.job: Job | None = None
         self.lock = threading.Lock()
         self.scan_lock = threading.Lock()
@@ -153,6 +165,7 @@ class App:
                            for b in benchmarks.catalogue().values()],
             "local_entries": benchmarks.local_entries(),
             "local_catalogue": str(benchmarks.LOCAL_CATALOGUE),
+            "catalogue_problems": list(benchmarks.PROBLEMS),
             "subnet": subnet,
             "results_root": str(_results_root()),
             "job": self.job is not None,
@@ -220,14 +233,17 @@ class App:
             raise ApiError(f"display {display!r} is not valid for {os_}")
         if not (ip and user and password):
             raise ApiError("IP, username and password are required")
-        host = Host(hostname=short_name(str(body.get("found_hostname") or ip)), ip=ip, os=os_,
+        name = str(body.get("name") or "").strip()
+        if name and not NAME.match(name):
+            raise ApiError(f"name {name!r}: use letters, digits, . _ - only (it becomes a folder name)")
+        host = Host(hostname=safe_name(short_name(str(body.get("found_hostname") or ip))), ip=ip, os=os_,
                     user=user, display=display, port=int(body.get("port") or 22),
                     mac=str(body.get("mac") or ""))
         try:
             onboard_with_password(host, password, install_sudoers=bool(body.get("sudoers")) and os_ == "linux")
         except Exception as e:  # noqa: BLE001 - shown to the user, as in the CLI
             raise ApiError(f"onboarding failed: {e}") from None
-        host.hostname = str(body.get("name") or "").strip() or remote_hostname(host) or ip
+        host.hostname = name or safe_name(remote_hostname(host) or ip)
         if not host.mac:
             from benchlab.net import mac_for_ip
             host.mac = mac_for_ip(ip)
@@ -379,7 +395,11 @@ class App:
 
     def delete_benchmark(self, body: dict) -> dict:
         name = str(body.get("name") or "")
-        if not benchmarks.delete_local(name):
+        try:
+            deleted = benchmarks.delete_local(name)
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        if not deleted:
             raise ApiError(f"{name!r} is not one of your benchmarks", HTTPStatus.NOT_FOUND)
         return {"deleted": name}
 
@@ -421,6 +441,10 @@ def _number(body: dict, key: str, default: float, lo: float, hi: float) -> float
     return v
 
 
+def _same(given: str, token: str) -> bool:
+    return hmac.compare_digest(given.encode(errors="replace"), token.encode())
+
+
 def _results_root() -> Path:
     from benchlab.results import RESULTS_ROOT
     return RESULTS_ROOT
@@ -448,11 +472,36 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(data, default=str).encode(), "application/json")
 
     def _local_request(self) -> bool:
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        if host not in LOCAL_NAMES:
+        host_header = self.headers.get("Host") or ""
+        if host_header.rsplit(":", 1)[0] not in LOCAL_NAMES:
             return False
+        # Same host *and port*: another web page on localhost (a dev server, say) is
+        # "same-site" for the browser, so it would otherwise get our cookie sent along.
         origin = self.headers.get("Origin")
-        return origin is None or urlparse(origin).hostname in {"127.0.0.1", "localhost", "::1"}
+        return origin is None or urlparse(origin).netloc == host_header
+
+    def _signed_in(self) -> bool:
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie") or "").get(self.app.cookie)
+        except CookieError:
+            return False
+        return morsel is not None and _same(morsel.value, self.app.token)
+
+    def _sign_in(self, url) -> bool:
+        """GET ...?token=<key>: set the cookie and redirect to the same URL without the key
+        (so it doesn't stay in the address bar or history). False if no valid key."""
+        query = parse_qs(url.query)
+        if self.command != "GET" or not _same(query.pop("token", [""])[0], self.app.token):
+            return False
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Set-Cookie", f"{self.app.cookie}={self.app.token}; Path=/; HttpOnly; "
+                                       f"SameSite=Strict")
+        rest = urlencode(query, doseq=True)
+        self.send_header("Location", url.path + (f"?{rest}" if rest else ""))
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        return True
 
     def _body(self) -> dict:
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
@@ -470,6 +519,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local_request():
             return self._json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
         url = urlparse(self.path)
+        if not self._signed_in():
+            if self._sign_in(url):
+                return None
+            if self.command == "GET" and not url.path.startswith("/api/"):
+                return self._send(HTTPStatus.FORBIDDEN, SIGN_IN_PAGE, CONTENT_TYPES[".html"])
+            return self._json({"error": "not signed in: open the link benchlab-gui printed"},
+                              HTTPStatus.FORBIDDEN)
         handler = routes.get(url.path)
         try:
             if handler is None:
@@ -535,11 +591,18 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def make_server(port: int = 8765, host: str = "127.0.0.1") -> ThreadingHTTPServer:
-    handler = type("BoundHandler", (Handler,), {"app": App()})
+def make_server(port: int = 8765, host: str = "127.0.0.1", token: str | None = None) -> ThreadingHTTPServer:
+    app = App(token)
+    handler = type("BoundHandler", (Handler,), {"app": app})
     server = Server((host, port), handler)
     server.daemon_threads = True
+    # Cookies ignore the port: one name per port, so two GUIs don't log each other out.
+    app.cookie = f"benchlab-{server.server_address[1]}"
     return server
+
+
+def sign_in_url(server: ThreadingHTTPServer) -> str:
+    return f"http://127.0.0.1:{server.server_address[1]}/?token={server.RequestHandlerClass.app.token}"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -549,8 +612,8 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     server = make_server(args.port)
-    url = f"http://127.0.0.1:{server.server_address[1]}/"
-    print(f"benchlab GUI on {url}  (Ctrl+C to quit)", flush=True)
+    url = sign_in_url(server)
+    print(f"benchlab GUI on {url}  (Ctrl+C to quit; the link carries this session's key)", flush=True)
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
     try:

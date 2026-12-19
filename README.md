@@ -232,9 +232,9 @@ missing results has one too.
 #### From the browser (GUI)
 
 ```bash
-benchlab-gui                  # opens http://127.0.0.1:8765/ in your browser
+benchlab-gui                  # opens http://127.0.0.1:8765/?token=... in your browser
 benchlab-gui --port 8780      # if 8765 is taken
-benchlab-gui --no-browser     # print the address instead of opening it
+benchlab-gui --no-browser     # print the link instead of opening it
 ```
 
 The GUI does everything the text mode does, on the same engine. The page has three areas:
@@ -307,8 +307,10 @@ theme, and your browser remembers the choice.
 | ![](docs/screenshots/themes/espresso.png) | ![](docs/screenshots/themes/graphite.png) | ![](docs/screenshots/themes/light.png) |
 
 Under the hood, Trigger runs `pytest --plan <file> -n <lanes>`, so results are identical to the
-text mode. The server listens on 127.0.0.1 only and needs no extra packages. If you close it,
-a run in progress carries on and still writes its results.
+text mode. The server listens on 127.0.0.1 only and needs no extra packages. The link it opens
+carries a key that changes each time the GUI starts, so other users and programs on the same
+computer can't drive it: open the page with the printed link, not by typing the address. If you
+close it, a run in progress carries on and still writes its results.
 
 ### 6. Results
 

@@ -1,5 +1,6 @@
 """The GUI server end to end: its API, a parallel run with per-host plans, Stop, and the
 local-only guards. Runs the real server in a subprocess against fake `os: local` hosts."""
+import http.cookiejar
 import json
 import os
 import re
@@ -25,8 +26,15 @@ def gui(tmp_path):
            "BENCHLAB_LOCAL_CATALOGUE": str(tmp_path / "benchmarks.yaml")}
     p = subprocess.Popen([sys.executable, "-m", "benchlab.gui.server", "--port", "0", "--no-browser"],
                          env=env, stdout=subprocess.PIPE, text=True)
-    url = re.search(r"http://\S+/", p.stdout.readline()).group(0)
+    sign_in = re.search(r"http://\S+", p.stdout.readline()).group(0)
+    # Every urlopen in these tests goes through a cookie jar that has signed in.
+    urllib.request.install_opener(urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())))
+    with urllib.request.urlopen(sign_in) as r:                 # sets the cookie, redirects to /
+        assert r.url.endswith("/") and "token" not in r.url
+    url = sign_in.split("?")[0]
     yield url, tmp_path
+    urllib.request.install_opener(None)
     p.terminate()
     p.wait(10)
 
@@ -71,6 +79,23 @@ def test_rejects_foreign_host_origin_and_non_json(gui):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req)
     assert e.value.code == 415
+
+
+def test_needs_the_sign_in_key(gui):
+    url, _ = gui
+    anon = urllib.request.build_opener()                       # no cookie
+    for path, body in (("api/state", None), ("api/stop", b"{}"), ("", None)):
+        req = urllib.request.Request(url + path, data=body, headers={"Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            anon.open(req)
+        assert e.value.code == 403
+    with pytest.raises(urllib.error.HTTPError) as e:
+        anon.open(url + "?token=wrong")
+    assert e.value.code == 403 and b"printed in its terminal" in e.value.read()
+    # another page on localhost (other port) is refused even though the cookie would go along
+    port = url.rsplit(":", 1)[1].strip("/")
+    assert call(url, "/api/stop", {}, headers={"Origin": f"http://127.0.0.1:{int(port) + 1}"})[0] == 403
+    assert call(url, "/api/stop", {}, headers={"Origin": f"http://127.0.0.1:{port}"})[0] == 200
 
 
 def test_validates_the_plan(gui):

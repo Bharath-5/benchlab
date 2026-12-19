@@ -108,6 +108,8 @@ async function loadState() {
   S.bench = Object.fromEntries(st.benchmarks.map((b) => [b.name, b]));
   S.localEntries = st.local_entries || [];
   S.localFile = st.local_catalogue;
+  S.shownProblems ??= new Set();                           // say each one once, not every reload
+  for (const p of st.catalogue_problems || []) if (!S.shownProblems.has(p)) { S.shownProblems.add(p); toast(p, "bad"); }
   if (!$("#subnet").value) $("#subnet").value = st.subnet;
   S.lanes = S.lanes.filter((l) => hostByName(l.host));     // hosts removed elsewhere
   for (const l of S.lanes) l.items = l.items.filter((b) => S.bench[b]);

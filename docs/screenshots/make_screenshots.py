@@ -76,7 +76,7 @@ def start_server(tmp: Path) -> tuple[subprocess.Popen, str]:
            "BENCHLAB_LOCAL_CATALOGUE": str(tmp / "benchmarks.yaml")}
     p = subprocess.Popen([sys.executable, "-m", "benchlab.gui.server", "--port", "0", "--no-browser"],
                          cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
-    url = re.search(r"http://\S+/", p.stdout.readline()).group(0)
+    url = re.search(r"http://\S+", p.stdout.readline()).group(0)
     return p, url
 
 
