@@ -30,6 +30,7 @@ from benchlab.remote.windows import (
     MAX_COMMAND_CHARS,
     PASS_PS1,
     SFTP_SERVER,
+    STOP_PASS,
     UPLOAD_CHUNK_BYTES,
     WindowsWorker,
     clean_stderr,
@@ -233,6 +234,7 @@ def every_script() -> dict[str, str]:
     scripts = {f"worker-{i}": s for i, s in enumerate(w.scripts)}
     scripts |= {"CMD_PS1": CMD_PS1.format(command="exit 0"), "PASS_PS1": PASS_PS1,
                 "sftp_server": SFTP_SERVER,
+                "stop_pass": STOP_PASS.format(path=ps_quote(r"C:\r\pass.ps1"), task="'t'"),
                 "sysprep.ps1": (PROJECT_ROOT / "scripts" / "sysprep.ps1").read_text(),
                 "onboarding": wrap_script(WINDOWS_ADD_KEY.format(key="'ssh-ed25519 AAAA x'"))}
     for name, b in catalogue().items():

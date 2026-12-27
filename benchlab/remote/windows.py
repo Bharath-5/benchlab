@@ -130,6 +130,16 @@ exit $code
 """
 
 
+# Ends a pass that ran into its time limit. Stopping the task ends only the program it started
+# (conhost), not the benchmark below it, so the processes are ended from the pass script down.
+STOP_PASS = """Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains({path}) }} |
+    ForEach-Object {{ cmd.exe /c "taskkill /T /F /PID $($_.ProcessId) >nul 2>&1" }}
+Stop-ScheduledTask -TaskName {task}
+$global:LASTEXITCODE = 0
+"""
+
+
 # Device facts for the summary (key=value lines).
 WINDOWS_FACTS = """$os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
@@ -228,7 +238,7 @@ Start-ScheduledTask -TaskName {ps_quote(task)}
         try:
             return wait_for_task(lambda: self._task_status(task, exitcode_file),
                                  timeout=timeout, poll=self.poll,
-                                 stop=lambda: self.run(f"Stop-ScheduledTask -TaskName {ps_quote(task)}",
+                                 stop=lambda: self.run(STOP_PASS.format(path=ps_quote(pass_ps1), task=ps_quote(task)),
                                                        check=False))
         finally:
             self.run(f"Unregister-ScheduledTask -TaskName {ps_quote(task)} -Confirm:$false",
