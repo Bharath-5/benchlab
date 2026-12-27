@@ -18,7 +18,7 @@ command line.
 | Your own benchmark from a controller folder (`suite: custom`) | ✅ tested on fake local devices, and on real Windows in CI (copy over SFTP, install, run). Not yet tried on a real Linux worker. |
 | vkmark (Vulkan, Linux) | ⚠️ implemented; parser written from vkmark's output format. Not yet run on hardware (the Pi Zero 2 W has no Vulkan driver). |
 | SpacePixel (Vulkan, OpenCL, Direct3D; speed and driver check) | ✅ all five run on a real Windows 11 laptop with an NVIDIA and an Intel GPU; Vulkan, OpenCL and the check also on an Intel GPU with Linux through a fake local device. ⚠️ Not yet run on a real Linux worker with a GPU, or on an AMD GPU. |
-| Windows 10/11 workers | ⚠️ implemented and unit-tested. Runs on real Windows in CI (console mode). Desktop mode, resume and time limits tested on a real Windows 11 laptop. ⚠️ Reboot, autologon and WinSAT are still unverified on a real PC. |
+| Windows 10/11 workers | ⚠️ implemented and unit-tested. Runs on real Windows in CI (console mode). Desktop mode, reboot, WinSAT, resume and time limits tested on a real Windows 11 laptop. ⚠️ Autologon is still unverified (after the reboot, the user logged in by hand). |
 
 **Contents:** [Quick start](#quick-start) · [Usage](#part-1--usage) ·
 [Windows setup](#32-windows-worker) · [GUI](#from-the-browser-gui) · [SpacePixel](#spacepixel) ·
@@ -97,6 +97,10 @@ Set-Service -Name sshd -StartupType Automatic       # start on every boot
 Or use Settings. **Windows 11:** System → Optional features → View features → *OpenSSH
 Server*. **Windows 10:** Apps → Apps & features → Optional features → Add a feature →
 *OpenSSH Server*. Then set the *OpenSSH SSH Server* service to *Automatic* in `services.msc`.
+
+If `Add-WindowsCapability` seems stuck, let it finish or restart Windows before trying the
+[.msi from Microsoft](https://github.com/PowerShell/Win32-OpenSSH/releases). It can go on in the
+background, and with both installed the `sshd` service can be gone after the next restart.
 
 **3. Open port 22.** Installing OpenSSH usually adds this rule; this adds it only if it's missing.
 

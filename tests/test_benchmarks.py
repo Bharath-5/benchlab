@@ -37,7 +37,7 @@ class TestBenchmark:
         if not opts["skip_reboot"]:
             say("setup: sysprep reboot")
             old, new = worker.reboot_and_wait()
-            say(f"setup: rebooted, boot_id {old[:8]} -> {new[:8]}")
+            say(f"setup: rebooted, boot id {old} -> {new}")
 
     def test_execute(self, case, worker, opts, host_dir, say):
         """N passes -> copy everything back -> parse -> <host>_<bench>.csv (RunN + Avg)."""
