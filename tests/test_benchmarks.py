@@ -74,6 +74,8 @@ class TestBenchmark:
             metrics = bench.parse_run(run_dir(i))
             assert metrics, f"run {i}: no metrics parsed from {run_dir(i) / bench.result_file}"
             parsed.append(metrics)
+        if device := bench.measured_device(run_dir(1)):
+            say(f"execute: measured on {device}")
 
         csv_path = write_csv(host_dir / f"{host}_{bench.name}.csv", parsed)
         say(f"execute: wrote {csv_path}")

@@ -786,8 +786,8 @@ async function openSession(name, keepCompare = false) {
 const dl = (session, file) => `/api/download?session=${encodeURIComponent(session)}&file=${encodeURIComponent(file)}`;
 const num = (v) => (v === "" || v == null ? null : Number(v));
 const fmt = (v) => (v == null || Number.isNaN(v) ? "" : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(+v.toFixed(2)));
-// Metrics where a smaller number is better (time, latency); everything else: bigger is better.
-const lowerIsBetter = (metric) => /\b(time|ms|latency|frametime|seconds?)\b/i.test(metric);
+// Metrics where a smaller number is better (time, latency, failures); everything else: bigger is better.
+const lowerIsBetter = (metric) => /\b(time|ms|latency|frametime|seconds?|failures?|faults?)\b/i.test(metric);
 
 function renderSession() {
   const d = H.detail;

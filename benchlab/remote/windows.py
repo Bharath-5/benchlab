@@ -36,6 +36,7 @@ from functools import cached_property
 from pathlib import Path
 
 from fabric import Connection
+from paramiko import SFTPClient, SSHException
 
 from benchlab.inventory import CONTROLLER_KEY, PROJECT_ROOT, Host
 from benchlab.remote.base import CmdResult, RemoteError, Worker
@@ -46,6 +47,14 @@ SYSPREP = PROJECT_ROOT / "scripts" / "sysprep.ps1"
 MAX_COMMAND_CHARS = 8000
 UPLOAD_CHUNK_BYTES = 1024          # base64 twice (data, then the script) ~ x3.6: stays under the limit
 SFTP_MIN_BYTES = 64 * 1024         # uploads at least this big use SFTP
+
+
+# Prints the path of the sftp-server.exe next to the running sshd.exe, or nothing.
+SFTP_SERVER = r"""$sshd = (Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName
+if ($sshd -match '^"?(.+?)\\sshd\.exe') {
+    $exe = Join-Path $Matches[1] 'sftp-server.exe'
+    if (Test-Path -LiteralPath $exe) { $exe }
+}"""
 
 
 def sftp_path(windows_path: str) -> str:
@@ -273,7 +282,18 @@ if (Test-Path -LiteralPath {ps_quote(exitcode_file)}) {{ $code = (Get-Content -L
 
     def _sftp_put(self, local: Path, remote: str) -> None:
         """Windows OpenSSH's SFTP takes C:\\x\\y as /C:/x/y."""
-        self.conn.put(str(local), sftp_path(remote))
+        try:
+            self.conn.put(str(local), sftp_path(remote))
+        except (EOFError, SSHException):
+            # The server refused to start SFTP. With OpenSSH from Microsoft's .msi, sshd doesn't
+            # find sftp-server.exe unless its folder was added to PATH, so start it by its path.
+            exe = self.run(SFTP_SERVER).stdout.strip()
+            if not exe:
+                raise
+            channel = self.conn.transport.open_session()
+            channel.exec_command(f'"{exe}"')
+            with SFTPClient(channel) as sftp:
+                sftp.put(str(local), sftp_path(remote))
 
     def put_bytes(self, remote: str, data: bytes) -> None:
         q = ps_quote(remote)

@@ -62,6 +62,11 @@ class Benchmark(ABC):
         Documents folder). Copied back after execution into <bench>/artifacts/."""
         return []
 
+    def measured_device(self, run_dir: Path) -> str:
+        """The GPU that a pass used, if the benchmark says so ('' if not). Logged, because on a
+        machine with two GPUs it can be another one than the summary's device rows name."""
+        return ""
+
     # --- parsing -----------------------------------------------------------
     def parse(self, text: str) -> Metrics:
         return self.parser.parse(text)

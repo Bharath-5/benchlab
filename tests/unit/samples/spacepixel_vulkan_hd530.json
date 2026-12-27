@@ -1,0 +1,15 @@
+{
+"fatal":"","device":"Intel(R) HD Graphics 530 (SKL GT2) [Intel open-source Mesa driver Mesa 26.3.3-arch1.1]","api":"Vulkan 1.4.363",
+"bench":[
+{"id":"fill","name":"Fill rate","unit":"Gpixel/s","rate":4.4532,"low":2.73438,"high":5.05536,"error":"","skipped":""},
+{"id":"blend","name":"Fill rate with blending","unit":"Gpixel/s","rate":2.70116,"low":1.90623,"high":2.77483,"error":"","skipped":""},
+{"id":"texture","name":"Filtered texture samples","unit":"Gtexel/s","rate":0.568231,"low":0.472578,"high":0.629353,"error":"","skipped":""},
+{"id":"triangles","name":"Small triangles","unit":"Mtriangle/s","rate":196.46,"low":123.197,"high":213.241,"error":"","skipped":""},
+{"id":"draws","name":"Draw calls with changing data","unit":"Mdraw/s","rate":0.876213,"low":0.331526,"high":1.03143,"error":"","skipped":""},
+{"id":"compute","name":"Integer compute","unit":"Gop/s","rate":74.4319,"low":53.6389,"high":78.0109,"error":"","skipped":""},
+{"id":"copy","name":"Copy within GPU memory","unit":"GB/s","rate":6.36379,"low":4.61052,"high":6.7978,"error":"","skipped":""},
+{"id":"upload","name":"Upload to a texture","unit":"GB/s","rate":4.1633,"low":2.3192,"high":4.62658,"error":"","skipped":""},
+{"id":"readback","name":"Read a texture back","unit":"GB/s","rate":2.40424,"low":1.35444,"high":2.52784,"error":"","skipped":""},
+{"id":"shaders","name":"New shaders compiled and used","unit":"shader/s","rate":97.8496,"low":53.4895,"high":135.784,"error":"","skipped":""}
+]
+}

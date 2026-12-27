@@ -17,10 +17,11 @@ command line.
 | Resume after a power cut, run statistics, device details | ✅ tested on fake local devices; resume and device details also on real Windows in CI |
 | Your own benchmark from a controller folder (`suite: custom`) | ✅ tested on fake local devices, and on real Windows in CI (copy over SFTP, install, run). Not yet tried on a real Linux worker. |
 | vkmark (Vulkan, Linux) | ⚠️ implemented; parser written from vkmark's output format. Not yet run on hardware (the Pi Zero 2 W has no Vulkan driver). |
+| SpacePixel (Vulkan, OpenCL, Direct3D; speed and driver check) | ✅ Vulkan, OpenCL and the check tested on an Intel GPU with Linux through a fake local device. ⚠️ Not yet run on a real worker with a GPU, neither Linux nor Windows. |
 | Windows 10/11 workers | ⚠️ implemented and unit-tested. Runs on real Windows in CI (console mode). Not yet run on a real Windows PC: reboot, desktop mode and WinSAT are unverified. |
 
 **Contents:** [Quick start](#quick-start) · [Usage](#part-1--usage) ·
-[Windows setup](#32-windows-worker) · [GUI](#from-the-browser-gui) ·
+[Windows setup](#32-windows-worker) · [GUI](#from-the-browser-gui) · [SpacePixel](#spacepixel) ·
 [Your own benchmark](#onboarding-a-new-benchmark) · [Troubleshooting](#9-troubleshooting) ·
 [Design](#part-2--design) · [Developer guide](#part-3--developer-guide) · [License](#license)
 
@@ -206,6 +207,32 @@ skipped with a reason.
 | `test_setup` | Install the suite unless it's already installed, record it in `benchlab/registry.json`, then run sysprep (`sysprep.sh` / `sysprep.ps1`), which reboots once. Wait for the new boot. |
 | `test_execute` | N passes with a cooldown between them. Copy **every log back**, even if a pass failed, then parse and write the CSV. |
 | `test_cleanup` | Delete the run logs. Uninstall the suite **only if** the next benchmark on that device uses a different suite (e.g. 3DMark stays installed between Fire Strike and Night Raid). |
+
+#### SpacePixel
+
+[SpacePixel](https://github.com/Bharath-5/spacepixel) measures and checks GPUs and their drivers with four APIs. benchlab
+downloads its release once on the controller, checks the checksum and copies it to the workers, which need no internet
+access for it.
+
+| Benchmark | Workers | Result |
+|---|---|---|
+| `spacepixel-vulkan`, `spacepixel-opencl` | Linux, Windows | Speed of fill rate, triangles, compute, copies, shader compilation and more; under a minute per pass |
+| `spacepixel-d3d11`, `spacepixel-d3d12` | Windows | The same with Direct3D |
+| `spacepixel-check` | Linux, Windows | Are the drivers correct? Counts passed tests, known driver faults and new failures of every GPU and API. A new failure fails the run. |
+
+```bash
+pytest -v --hosts all --benchmarks spacepixel-vulkan,spacepixel-opencl -n 4
+pytest -v --hosts win1 --benchmarks spacepixel-check --runs 1
+```
+
+- **Workers:** Windows x64, x86 or arm64, or Linux x64 with glibc 2.38 or newer (Ubuntu 24.04, Debian 13). There is no Linux build
+  for Arm, so it doesn't run on a Raspberry Pi. The GPU's Vulkan or OpenCL driver must be installed.
+- **Reports:** each pass brings SpacePixel's own `report.html` home, in `run_logs/runN/out/`. After a failure, open that first.
+- **Two GPUs:** the speed benchmarks take the dedicated GPU. `controller.log` says which one was measured. To choose, add an entry with
+  `options: {mode: bench, api: vulkan, device: intel}` to `inventory/benchmarks.yaml`.
+- **Known problem:** on Intel HD Graphics 530 with Mesa 26.3.3, `spacepixel-check` sometimes fails in `shader_clock` (57 of 221 tries). The
+  GPU's clock restarts while the shader runs. SpacePixel 1.0.1 doesn't list this as a known fault yet.
+- **No GPU driver:** a run that finds only a software renderer fails, so that a CPU's speed is never listed as a GPU's.
 
 #### Resume after a power cut
 
@@ -405,6 +432,8 @@ developer guide.
 | Windows: "PowerShell script too long" | A suite's `run_command` is very long. Put the logic in a `.ps1` file and upload it in `init()`. |
 | `--resume …: no session.yaml` | Only sessions started by this version of benchlab can be resumed. Older ones show in History but without Resume. |
 | A metric is marked *noisy* | Its runs differ by more than 3 %. Close other programs on the worker, add `--runs`, or lengthen `--cooldown` so it cools down between passes. |
+| SpacePixel: `GLIBC_2.38 not found` | The Linux worker is too old for the released build. It needs Ubuntu 24.04, Debian 13 or newer. |
+| SpacePixel "found no GPU … measured the CPU instead" | Install the GPU's Vulkan or OpenCL driver on the worker, or name the device in the benchmark's options. |
 | `benchmark source not found on the controller` | The `source:` of a `custom` benchmark is wrong. Relative paths start at the benchlab folder. `~` works. |
 | A `custom` benchmark is copied every time | Something in its folder changes on every run (e.g. a log file the benchmark writes next to itself). Make it write to its run folder (its working directory) instead. |
 | Windows: copying a big benchmark is very slow, and the log says "SFTP upload … failed" | Benchmark folders are sent over SFTP. Check that `C:\ProgramData\ssh\sshd_config` still has `Subsystem sftp sftp-server.exe`, then `Restart-Service sshd`. |
@@ -915,7 +944,7 @@ benchlab/
 │   ├── events.py          progress as JSON lines (for the GUI)
 │   ├── gui/               benchlab-gui: server.py (stdlib HTTP) + static/ (HTML, CSS, JS)
 │   ├── remote/            base (interface), linux, windows, local (fake), onboarding
-│   └── benchmarks/        base, catalogue.yaml, custom (folder on the controller), glmark2, vkmark, winsat, selftest
+│   └── benchmarks/        base, catalogue.yaml, custom (folder on the controller), glmark2, vkmark, spacepixel, winsat, selftest
 ├── tests/
 │   ├── conftest.py        pytest glue (read its docstring first)
 │   ├── test_benchmarks.py the four steps, run against real machines
@@ -963,5 +992,5 @@ and test for parser changes, and mention the hardware you verified on.
 ## License
 
 [MIT](LICENSE). benchlab doesn't include or redistribute any benchmark. Suites fetch them
-onto the workers at run time, and each keeps its own license: glmark2 is GPL-3.0, vkmark is LGPL-2.1, WinSAT is part
+onto the workers at run time, and each keeps its own license: glmark2 is GPL-3.0, vkmark is LGPL-2.1, SpacePixel is MIT, WinSAT is part
 of Windows, and 3DMark needs its own (Professional) license for command-line use.

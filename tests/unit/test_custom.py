@@ -180,5 +180,36 @@ def test_windows_sftp_falls_back_to_chunks(tmp_path):
     assert sum("FromBase64String" in s for s in w.scripts) == SFTP_MIN_BYTES // 1024
 
 
+@pytest.mark.parametrize("found", [r"C:\Program Files\OpenSSH\sftp-server.exe", ""])
+def test_windows_sftp_server_outside_path(tmp_path, monkeypatch, found):
+    """OpenSSH from the .msi: the sftp subsystem doesn't start, its program does."""
+    calls = []
+
+    class Channel:
+        def exec_command(self, cmd): calls.append(cmd)
+
+    class Conn:
+        transport = type("T", (), {"open_session": staticmethod(Channel)})
+        def put(self, *a): raise EOFError("EOF during negotiation")
+
+    class Client:
+        def __init__(self, channel): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def put(self, local, remote): calls.append(remote)
+
+    monkeypatch.setattr("benchlab.remote.windows.SFTPClient", Client)
+    w = FakeWindows(lambda s: CmdResult(found + "\r\n", "", 0))
+    w._conn = Conn()
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    if found:
+        w._sftp_put(f, r"C:\d\f")
+        assert calls == [f'"{found}"', "/C:/d/f"]
+    else:
+        with pytest.raises(EOFError):
+            w._sftp_put(f, r"C:\d\f")
+
+
 def test_sftp_path():
     assert sftp_path(r"C:\Users\bench\x.tar.gz") == "/C:/Users/bench/x.tar.gz"

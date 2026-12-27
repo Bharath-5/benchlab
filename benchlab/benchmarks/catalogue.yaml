@@ -29,6 +29,28 @@ benchmarks:
   - name: winsat
     suite: winsat
 
+# SpacePixel, speed of one API: fill rate, triangles, compute, copies, shader compilation...
+# Under a minute per pass. On a machine with two GPUs, add `device: nvidia` (or intel, radeon...)
+# to the options of a copy in inventory/benchmarks.yaml to choose one.
+  - name: spacepixel-vulkan
+    suite: spacepixel
+    options: {mode: bench, api: vulkan}
+  - name: spacepixel-opencl
+    suite: spacepixel
+    options: {mode: bench, api: opencl}
+  - name: spacepixel-d3d11
+    suite: spacepixel
+    options: {mode: bench, api: d3d11}
+  - name: spacepixel-d3d12
+    suite: spacepixel
+    options: {mode: bench, api: d3d12}
+
+# SpacePixel, are the drivers correct? Every test on every GPU and API of the machine; fails if
+# it finds a new fault. A few minutes per pass, and one pass (--runs 1) is enough.
+  - name: spacepixel-check
+    suite: spacepixel
+    options: {mode: check}
+
 # A benchmark from a folder on this controller: copied to the worker, installed, run.
 # The options are documented in benchlab/benchmarks/custom.py and README "Onboarding".
   - name: hello-bench

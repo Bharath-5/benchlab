@@ -1,0 +1,22 @@
+[17:11:42] Quick check, results in q/20261227-171142-quick-check
+[17:11:42] Vulkan on Intel(R) HD Graphics 530 (SKL GT2): all tests
+[17:12:05]   242 passed, no new failures, 63 skipped
+[17:12:05] Vulkan on Intel(R) HD Graphics 530 (SKL GT2): stress
+[17:12:13]   every result was correct
+[17:12:13] OpenCL on Mesa Intel(R) HD Graphics 530 (SKL GT2) (rusticl): all tests
+[17:12:18]   FAIL    profiling                [known fault: Reports about 0.001 ms for kernels that take hundreds of milliseconds (seen with Mesa 26.3.3)] - the driver says a kernel took 0.001 ms, but it took 94.4 ms
+[17:12:21]   76 passed, no new failures, 1 known fault, 24 skipped
+[17:12:21] OpenCL on Mesa Intel(R) HD Graphics 530 (SKL GT2) (rusticl): stress
+[17:12:30]   every result was correct
+
+================ QUICK CHECK ================
+OK       Vulkan       Intel(R) HD Graphics 530 (SKL GT2) [Intel open-source Mesa driver Mesa 26.3.3-arch1.1], Tests: 242 passed, no new failures, 63 skipped
+OK       Vulkan       Intel(R) HD Graphics 530 (SKL GT2) [Intel open-source Mesa driver Mesa 26.3.3-arch1.1], Stress: every result was correct
+KNOWN    OpenCL       Mesa Intel(R) HD Graphics 530 (SKL GT2) [rusticl 26.3.3-arch1.1], Tests: 76 passed, no new failures, 1 known fault, 24 skipped
+           known: profiling: Reports about 0.001 ms for kernels that take hundreds of milliseconds (seen with Mesa 26.3.3)
+OK       OpenCL       Mesa Intel(R) HD Graphics 530 (SKL GT2) [rusticl 26.3.3-arch1.1], Stress: every result was correct
+
+Time  : 0:48
+RESULT: Only known problems
+Results: q/20261227-171142-quick-check
+Report : q/20261227-171142-quick-check/report.html

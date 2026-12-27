@@ -1,0 +1,11 @@
+{
+"fatal":"","device":"Mesa Intel(R) HD Graphics 530 (SKL GT2) [rusticl 26.3.3-arch1.1]","api":"OpenCL 3.1",
+"bench":[
+{"id":"compute","name":"Integer compute","unit":"Gop/s","rate":77.0601,"low":51.1693,"high":78.0343,"error":"","skipped":""},
+{"id":"launches","name":"Small kernels started","unit":"kkernel/s","rate":47.4673,"low":35.1094,"high":48.7433,"error":"","skipped":""},
+{"id":"copy","name":"Copy within device memory","unit":"GB/s","rate":6.79892,"low":4.09014,"high":6.8648,"error":"","skipped":""},
+{"id":"upload","name":"Upload to a buffer","unit":"GB/s","rate":9.78134,"low":3.20142,"high":10.1546,"error":"","skipped":""},
+{"id":"readback","name":"Read a buffer back","unit":"GB/s","rate":9.57307,"low":5.39906,"high":9.98755,"error":"","skipped":""},
+{"id":"shaders","name":"New kernels compiled and used","unit":"kernel/s","rate":8.56425,"low":3.41192,"high":8.63622,"error":"","skipped":""}
+]
+}
