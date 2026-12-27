@@ -29,18 +29,18 @@ from benchlab.remote import Worker
 from benchlab.remote.base import RemoteError
 from benchlab.remote.windows import ps_quote
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 URL = f"https://github.com/Bharath-5/spacepixel/releases/download/v{VERSION}/"
 # (os, machine as the worker reports it) -> (release file, its SHA-256 from SHA256SUMS.txt)
 BUILDS = {
     ("linux", "x86_64"): (f"SpacePixel-{VERSION}-linux-x64.tar.gz",
-                          "f4a84c5a9ff8d68dce0f60338b012546d8ba251b444cd01b94d89aaf7f368933"),
+                          "a25196709aeb1c25162aaadae2662d98f1adca0b3b2de67c474bdf69ff36c371"),
     ("windows", "amd64"): (f"SpacePixel-{VERSION}-windows-x64.zip",
-                           "85efbde465d52f0d0d503f766556e4e8c53c5d4fd5b51111caa57327436d8198"),
+                           "62766cd48fcd4586b7b8a64824b7dc74dcd5daa3ddc698be4bb45aae3335f6d6"),
     ("windows", "x86"): (f"SpacePixel-{VERSION}-windows-x86.zip",
-                         "ea44bf6c31a8965e98e76bd69f266dd937a0a88aaa880e356638bad8865e8ccf"),
+                         "284cbd179984bdcd7ff0602a14a478733ac57be8785e9bf8b4f7c2766434fd9b"),
     ("windows", "arm64"): (f"SpacePixel-{VERSION}-windows-arm64.zip",
-                           "283c799491871540d649fcedb03928dba7873319450c07f5343daf5996334b0b"),
+                           "259ac0f4eee18de06f6abd564641184e27c17d79d546c1f217a514b0bfbedeb2"),
 }
 CACHE = Path(os.environ.get("BENCHLAB_CACHE", Path.home() / ".cache" / "benchlab"))
 

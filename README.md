@@ -234,8 +234,6 @@ pytest -v --hosts win1 --benchmarks spacepixel-check --runs 1
 - **Reports:** each pass brings SpacePixel's own `report.html` home, in `run_logs/runN/out/`. After a failure, open that first.
 - **Two GPUs:** the speed benchmarks take the dedicated GPU. `controller.log` says which one was measured. To choose, add an entry with
   `options: {mode: bench, api: vulkan, device: intel}` to `inventory/benchmarks.yaml`.
-- **Known problem:** on Intel HD Graphics 530 with Mesa 26.3.3, `spacepixel-check` sometimes fails in `shader_clock` (57 of 221 tries). The
-  GPU's clock restarts while the shader runs. SpacePixel 1.0.1 doesn't list this as a known fault yet.
 - **No GPU driver:** a run that finds only a software renderer fails, so that a CPU's speed is never listed as a GPU's.
 
 #### Resume after a power cut
