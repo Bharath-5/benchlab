@@ -17,8 +17,8 @@ command line.
 | Resume after a power cut, run statistics, device details | ✅ tested on fake local devices; resume and device details also on real Windows in CI |
 | Your own benchmark from a controller folder (`suite: custom`) | ✅ tested on fake local devices, and on real Windows in CI (copy over SFTP, install, run). Not yet tried on a real Linux worker. |
 | vkmark (Vulkan, Linux) | ⚠️ implemented; parser written from vkmark's output format. Not yet run on hardware (the Pi Zero 2 W has no Vulkan driver). |
-| SpacePixel (Vulkan, OpenCL, Direct3D; speed and driver check) | ✅ Vulkan, OpenCL and the check tested on an Intel GPU with Linux through a fake local device. ⚠️ Not yet run on a real worker with a GPU, neither Linux nor Windows. |
-| Windows 10/11 workers | ⚠️ implemented and unit-tested. Runs on real Windows in CI (console mode). Not yet run on a real Windows PC: reboot, desktop mode and WinSAT are unverified. |
+| SpacePixel (Vulkan, OpenCL, Direct3D; speed and driver check) | ✅ all five run on a real Windows 11 laptop with an NVIDIA and an Intel GPU; Vulkan, OpenCL and the check also on an Intel GPU with Linux through a fake local device. ⚠️ Not yet run on a real Linux worker with a GPU, or on an AMD GPU. |
+| Windows 10/11 workers | ⚠️ implemented and unit-tested. Runs on real Windows in CI (console mode). Desktop mode, resume and time limits tested on a real Windows 11 laptop. ⚠️ Reboot, autologon and WinSAT are still unverified on a real PC. |
 
 **Contents:** [Quick start](#quick-start) · [Usage](#part-1--usage) ·
 [Windows setup](#32-windows-worker) · [GUI](#from-the-browser-gui) · [SpacePixel](#spacepixel) ·
