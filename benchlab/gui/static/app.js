@@ -895,11 +895,15 @@ function compareTable(d, cmp) {
 function deviceTable(d) {
   const hosts = Object.keys(d.devices).filter((x) => Object.keys(d.devices[x]).length);
   if (!hosts.length) return h("span");
+  const order = ((d.summary || [])[0] || []).slice(2);
+  const used = (d.summary || []).filter((r) => r[0] === "device" && r[1].startsWith("GPU used by "));
   const facts = ["Model", "OS", "Kernel", "CPU", "GPU", "Driver", "RAM"].filter((f) => hosts.some((x) => d.devices[x][f]));
   return h("details", { class: "devices", open: true }, h("summary", {}, "Devices"),
     h("table", { class: "summary" },
       h("thead", {}, h("tr", {}, h("th", {}, ""), ...hosts.map((x) => h("th", {}, x)))),
-      h("tbody", {}, ...facts.map((f) => h("tr", {}, h("td", { class: "muted" }, f), ...hosts.map((x) => h("td", { class: "wrap" }, d.devices[x][f] || "")))))));
+      h("tbody", {}, ...facts.map((f) => h("tr", {}, h("td", { class: "muted" }, f), ...hosts.map((x) => h("td", { class: "wrap" }, d.devices[x][f] || "")))),
+        // On a machine with two GPUs: which one each benchmark used.
+        ...used.map(([, label, ...gpus]) => h("tr", {}, h("td", { class: "muted" }, label), ...hosts.map((x) => h("td", { class: "wrap" }, gpus[order.indexOf(x)] || "")))))));
 }
 
 async function resumeSession(name) {

@@ -133,12 +133,12 @@ exit $code
 # Device facts for the summary (key=value lines).
 WINDOWS_FACTS = """$os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
-$gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Remote' } | Select-Object -First 1
+$gpu = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Remote' })
 'Model=' + $cs.Manufacturer + ' ' + $cs.Model
 'OS=' + $os.Caption + ' ' + $os.Version
 'Kernel=' + $os.BuildNumber
 'CPU=' + (Get-CimInstance Win32_Processor | Select-Object -First 1).Name + ' (' + $cs.NumberOfLogicalProcessors + ' threads)'
-if ($gpu) { 'GPU=' + $gpu.Name; 'Driver=' + $gpu.DriverVersion }
+if ($gpu.Count) { 'GPU=' + (($gpu | ForEach-Object { $_.Name }) -join '; '); 'Driver=' + (($gpu | ForEach-Object { $_.DriverVersion }) -join '; ') }
 'RAM=' + [int][Math]::Round($cs.TotalPhysicalMemory / 1GB) + ' GB'
 """
 
@@ -215,8 +215,10 @@ exit $p.ExitCode
         self.wait_for_desktop()
         task = f"benchlab-{uuid.uuid4().hex[:8]}"
         pass_ps1 = self.join(cwd, "pass.ps1")
+        # conhost --headless: no console window at all. -WindowStyle Hidden alone shows one for a
+        # moment, which can take the focus away from a full-screen program.
         self.run(f"""
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + {ps_quote(pass_ps1)} + '"')
+$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + {ps_quote(pass_ps1)} + '"')
 $principal = New-ScheduledTaskPrincipal -UserId ($env:USERDOMAIN + '\\' + $env:USERNAME) -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds {int(timeout) + 60})
 Register-ScheduledTask -TaskName {ps_quote(task)} -Action $action -Principal $principal -Settings $settings -Force | Out-Null

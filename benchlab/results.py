@@ -34,6 +34,7 @@ def new_session_dir() -> Path:
 
 SESSION_FILE = "session.yaml"
 DEVICE_FILE = "device.json"
+GPU_FILE = "gpu.txt"          # in <host>/<bench>/: the GPU that benchmark used, if it says so
 STAT_COLUMNS = ["Avg", "Min", "Max", "StdDev", "CV%"]
 NOISY_CV = 3.0          # percent: a metric whose runs spread more than this is flagged
 DEVICE_FACTS = ["Model", "OS", "Kernel", "CPU", "GPU", "Driver", "RAM"]
@@ -111,6 +112,13 @@ def read_device(host_dir: Path) -> dict[str, str]:
         return {}
 
 
+def read_gpu(session_dir: Path, host: str, bench: str) -> str:
+    try:
+        return (session_dir / host / bench / GPU_FILE).read_text().strip()
+    except OSError:
+        return ""
+
+
 def case_csv(session_dir: Path, host: str, bench: str) -> Path:
     return session_dir / host / f"{host}_{bench}.csv"
 
@@ -151,10 +159,13 @@ def summary_rows(session_dir: Path) -> list[list[str]]:
     """Cross-device comparison: header, device rows, then one row per (benchmark, metric)
     with each host's Avg. Empty if the session has no result yet."""
     table: dict[tuple[str, str], dict[str, str]] = {}
+    used: dict[str, dict[str, str]] = {}       # benchmark -> host -> GPU
     hosts: list[str] = []
     for host, bench, f in host_csvs(session_dir):
         for metric, row in read_case_csv(f).items():
             table.setdefault((bench, metric), {})[host] = row["Avg"]
+        if gpu := read_gpu(session_dir, host, bench):
+            used.setdefault(bench, {})[host] = gpu
         if host not in hosts:
             hosts.append(host)
     if not table:
@@ -164,6 +175,8 @@ def summary_rows(session_dir: Path) -> list[list[str]]:
     for fact in DEVICE_FACTS:                  # what each column was measured on
         if any(devices[h].get(fact) for h in hosts):
             rows.append(["device", fact, *(devices[h].get(fact, "") for h in hosts)])
+    rows += [["device", f"GPU used by {bench}", *(gpus.get(h, "") for h in hosts)]
+             for bench, gpus in used.items()]
     rows += [[bench, metric, *(vals.get(h, "") for h in hosts)]
              for (bench, metric), vals in table.items()]
     return rows

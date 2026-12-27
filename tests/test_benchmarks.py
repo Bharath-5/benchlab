@@ -12,7 +12,7 @@ import pytest
 
 from benchlab import planning
 from benchlab.collect import collect_execution
-from benchlab.results import NOISY_CV, complete_marker, noisy_metrics, write_csv
+from benchlab.results import GPU_FILE, NOISY_CV, complete_marker, noisy_metrics, write_csv
 
 pytestmark = pytest.mark.hardware
 
@@ -76,6 +76,7 @@ class TestBenchmark:
             parsed.append(metrics)
         if device := bench.measured_device(run_dir(1)):
             say(f"execute: measured on {device}")
+            (bench_dir / GPU_FILE).write_text(device + "\n")
 
         csv_path = write_csv(host_dir / f"{host}_{bench.name}.csv", parsed)
         say(f"execute: wrote {csv_path}")

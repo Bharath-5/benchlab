@@ -36,6 +36,10 @@ def test_summary_pivots_hosts_into_columns(tmp_path):
     (tmp_path / "a" / "device.json").write_text(json.dumps({"GPU": "vc4", "OS": "Debian 12"}))
     lines = write_summary(tmp_path).read_text().splitlines()
     assert lines[1:3] == ["device,OS,Debian 12,", "device,GPU,vc4,"]   # facts first, in a fixed order
+    (tmp_path / "b" / "bench").mkdir()
+    (tmp_path / "b" / "bench" / "gpu.txt").write_text("RTX 3050 [621.47]\n")
+    lines = write_summary(tmp_path).read_text().splitlines()
+    assert lines[3:] == ["device,GPU used by bench,,RTX 3050 [621.47]", "bench,Score,15.0,30.0"]
 
 
 def test_pending_cases_lists_planned_benchmarks_without_a_csv(tmp_path):

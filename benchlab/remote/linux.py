@@ -37,7 +37,7 @@ echo "Kernel=$(uname -r)"
 c=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -1)
 [ -z "$c" ] && c=$(sed -n 's/^\(model name\|Model\|Hardware\)[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo | head -1)
 echo "CPU=$c ($(nproc) threads)"
-g=$(lspci 2>/dev/null | grep -Ei 'vga|3d|display' | head -1 | sed 's/^[^ ]* [^:]*: //')
+g=$(lspci 2>/dev/null | grep -Ei 'vga|3d|display' | sed 's/^[^ ]* [^:]*: //' | paste -sd ';' | sed 's/;/; /g')
 d=$(for x in /sys/class/drm/card[0-9]/device/driver; do [ -e "$x" ] && basename "$(readlink -f "$x")"; done | sort -u | tr '\n' ' ')
 echo "GPU=${g:-$d}"
 v=$(glxinfo -B 2>/dev/null | sed -n 's/^OpenGL version string: //p' | head -1)

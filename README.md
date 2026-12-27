@@ -370,7 +370,7 @@ how much the runs disagree. Below about 1 % is very stable. A metric over 3 % is
 lengthen the cooldown. Both need at least 2 runs.
 
 `summary.csv` starts with one `device` row per fact, so every column says what it was
-measured on:
+measured on. If a benchmark says which GPU it used, a `GPU used by …` row names it, because a laptop often has two:
 
 ```csv
 Benchmark,Metric,rpi,nuc
