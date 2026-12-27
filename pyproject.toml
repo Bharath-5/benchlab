@@ -1,6 +1,6 @@
 [project]
 name = "benchlab"
-version = "0.2.0"
+version = "0.3.0"
 description = "Run graphics benchmarks across many machines from one controller, with pytest and SSH"
 readme = "README.md"
 license = "MIT"
